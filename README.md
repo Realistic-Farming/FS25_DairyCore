@@ -33,6 +33,7 @@ g_dairyCoreManager                  -- getfenv(0) same-mod fallback
 - **StateLedger** — barn + contract state (own-XML fallback `FS25_DairyCore.xml` when absent).
 - **NetworkSync** — barn state sync to clients.
 - **SettingsHub** — five admin settings (enable, default collection interval, spoilage, contracts, milk sale fee per 1000 L).
+- **Saved settings.** The five admin values are saved with the save game, in the own file (a `<settings>` element) and in the StateLedger module `DairyCore_Settings`. A save made before this has none and loads the defaults. A value outside the range loads at the nearest limit.
 
 ## Notes
 

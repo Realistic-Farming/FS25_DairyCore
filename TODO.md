@@ -133,3 +133,10 @@
 - [x] T8 with it: `_monotonicDay` reads `currentMonotonicDay` (the engine rescales `currentDay` when days per month changes), so milk age does not jump.
 - [ ] Not in this change: the milk read (T1), settings save (T5). Known limit: if Time Guard is removed and later reinstalled, the months or days the fallback settled may be settled again by Time Guard's saved cursor (suspected, not tested).
 
+
+## 2026-12-11: admin settings in the own save (D1)
+
+- [x] `_serializeSettings` / `_applySettings`; ledger module `DairyCore_Settings`; `<settings>` in the own file. Bar `dc_own_file_test.lua`; battery `tools/test/mutate_dc_own_file.py`.
+- [~] In game (owed): set Milk Sale Fee to a non-default value, save, reload, with and without StateLedger.
+- [ ] Gap: a client does not receive the settings (the hub never calls `onChange` for a selfPersisted module there).
+- [ ] Not changed (D3): `registerMilkTank` has no caller in the repo, so the milk tank registry is empty and nothing is lost today; when it is wired, the own file must carry it. Breed shares are not read back from the own file on purpose (`_readMilkBreedOwnFile`, DC-27); reading them back reverses that design choice and needs the maintainers.

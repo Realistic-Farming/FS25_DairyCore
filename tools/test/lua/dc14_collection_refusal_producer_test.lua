@@ -539,6 +539,7 @@ group("M", function()
   mgr:onMissionDelete()
   T.eq("M1 mission delete empties the session map", next(mgr.collectionRefusal.records), nil)
   mgr:onMissionLoaded()
+  mgr.settings.saleFeePer1000L = 50   -- the reloaded save's own fee (a mission delete resets the settings to the defaults)
   T.eq("M2 the same process reloads with NOT_RECORDED, the worker still on the rota", describe(rowOf(view(mgr), "b1")), "NONE_RECORDED/0/nil/2454/nil")
 
   -- An office sale from the menu clears through markCollected.

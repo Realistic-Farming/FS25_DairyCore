@@ -46,6 +46,23 @@ local function _tr(key, fallback)
     return text
 end
 
+-- The five admin settings: defaults and the ranges the hub registers them with.
+DairyCoreManager.SETTINGS_LEDGER = "DairyCore_Settings"
+DairyCoreManager.SETTING_RANGES = {
+    defaultCollectionInterval = { min = 4, max = 72 },
+    saleFeePer1000L = { min = DairyConstants.SALE.FEE_MIN_PER_1000L, max = DairyConstants.SALE.FEE_MAX_PER_1000L },
+}
+
+function DairyCoreManager.defaultSettings()
+    return {
+        enabled                 = true,
+        defaultCollectionInterval = DairyConstants.COLLECTION.DEFAULT_INTERVAL_HOURS,
+        spoilageEnabled         = true,
+        contractsEnabled        = true,
+        saleFeePer1000L         = DairyConstants.SALE.FEE_PER_1000L,
+    }
+end
+
 function DairyCoreManager.new()
     local self = setmetatable({}, DairyCoreManager_mt)
     self.barns        = {}      -- barnId -> barn record
@@ -57,13 +74,7 @@ function DairyCoreManager.new()
     self.clockFallbackBound = false   -- subscribed to the game's own calendar messages
     self.clockSource  = "none"       -- none | timeguard | calendar
     self.actionsBound = false
-    self.settings = {
-        enabled                 = true,
-        defaultCollectionInterval = DairyConstants.COLLECTION.DEFAULT_INTERVAL_HOURS,
-        spoilageEnabled         = true,
-        contractsEnabled        = true,
-        saleFeePer1000L         = DairyConstants.SALE.FEE_PER_1000L,
-    }
+    self.settings = DairyCoreManager.defaultSettings()
     -- FP-1: the feed provenance ledger (authority #5). DairyCore is the sole writer.
     self.feedProvenance = FeedProvenance.new(self)
     -- DC-25: the milk tank registry.
@@ -144,6 +155,8 @@ function DairyCoreManager:onMissionDelete()
     self.clockSource = "none"
     self.bedrockBound = false
     self.clockBound   = false
+    -- The manager is built once per process: the next save starts from the defaults.
+    self.settings = DairyCoreManager.defaultSettings()
 end
 
 function DairyCoreManager:update(dt)
@@ -1964,6 +1977,12 @@ function DairyCoreManager:_bindBedrock()
 
     local ledger = self:_getLedger()
     if ledger ~= nil then
+        -- The admin settings first: StateLedger delivers in registration order, and the
+        -- barns read defaultCollectionInterval as a fallback.
+        ledger:registerModule(DairyCoreManager.SETTINGS_LEDGER, {
+            serialize   = function() return self:_serializeSettings() end,
+            deserialize = function(data) self:_applySettings(data) end,
+        })
         ledger:registerModule(DairyCoreManager.LEDGER_BARNS, {
             serialize   = function() return self:_serializeBarns() end,
             deserialize = function(data) self:_deserializeBarns(data) end,
@@ -2020,9 +2039,13 @@ function DairyCoreManager:_bindBedrock()
     if hub ~= nil then
         hub:registerModule("DairyCore", {
             selfPersisted = true,
+            -- The hub does not restore a selfPersisted module: it shows the value this mod loaded.
+            read = function(key) return self.settings[key] end,
             adminSettings = {
                 { id = "enabled", type = "bool", default = true, adminOnly = true, label = "Dairy Core Enabled" },
-                { id = "defaultCollectionInterval", type = "int", default = 24, min = 4, max = 72,
+                { id = "defaultCollectionInterval", type = "int", default = DairyConstants.COLLECTION.DEFAULT_INTERVAL_HOURS,
+                  min = DairyCoreManager.SETTING_RANGES.defaultCollectionInterval.min,
+                  max = DairyCoreManager.SETTING_RANGES.defaultCollectionInterval.max,
                   adminOnly = true, label = "Default Collection Interval (h)" },
                 { id = "spoilageEnabled", type = "bool", default = true, adminOnly = true, label = "Milk Spoilage" },
                 { id = "contractsEnabled", type = "bool", default = true, adminOnly = true, label = "Dairy Contracts" },
@@ -2049,6 +2072,43 @@ function DairyCoreManager:_bindBedrock()
     end
 
     if bound then self.bedrockBound = true end
+end
+
+-- =========================================================
+-- Admin settings (ledger module and own file carry the same view)
+-- =========================================================
+
+function DairyCoreManager:_serializeSettings()
+    local s = self.settings
+    return { enabled = s.enabled ~= false, defaultCollectionInterval = s.defaultCollectionInterval,
+             spoilageEnabled = s.spoilageEnabled ~= false, contractsEnabled = s.contractsEnabled ~= false,
+             saleFeePer1000L = s.saleFeePer1000L }
+end
+
+local function clampSettingInt(v, range, default)
+    v = tonumber(v)
+    if v == nil or v ~= v then return default end
+    v = math.floor(v + 0.5)
+    return math.max(range.min, math.min(range.max, v))
+end
+
+-- Apply a saved settings table. Nothing saved (an old save, or a ledger with no block)
+-- means the defaults: the manager is built once per process, so the previous save's
+-- values must not carry over. A value out of range loads at the nearest limit.
+function DairyCoreManager:_applySettings(data)
+    local d = DairyCoreManager.defaultSettings()
+    if type(data) ~= "table" then
+        self.settings = d
+        return
+    end
+    local R = DairyCoreManager.SETTING_RANGES
+    self.settings = {
+        enabled = data.enabled ~= false,
+        defaultCollectionInterval = clampSettingInt(data.defaultCollectionInterval, R.defaultCollectionInterval, d.defaultCollectionInterval),
+        spoilageEnabled = data.spoilageEnabled ~= false,
+        contractsEnabled = data.contractsEnabled ~= false,
+        saleFeePer1000L = clampSettingInt(data.saleFeePer1000L, R.saleFeePer1000L, d.saleFeePer1000L),
+    }
 end
 
 -- =========================================================
@@ -2336,6 +2396,15 @@ function DairyCoreManager:_saveOwnFile()
 
     xml:setInt("dairyCore#nextContractId", math.floor(self.nextContractId or 1))
 
+    local st = self:_serializeSettings()
+    -- Switches are stored as 0 or 1 (like every flag in this file); the absence sentinel
+    -- of an old file is -1, which no value of either kind can be.
+    xml:setInt("dairyCore.settings#enabled", st.enabled and 1 or 0)
+    xml:setInt("dairyCore.settings#defaultCollectionInterval", st.defaultCollectionInterval)
+    xml:setInt("dairyCore.settings#spoilageEnabled", st.spoilageEnabled and 1 or 0)
+    xml:setInt("dairyCore.settings#contractsEnabled", st.contractsEnabled and 1 or 0)
+    xml:setInt("dairyCore.settings#saleFeePer1000L", st.saleFeePer1000L)
+
     local i = 0
     for barnId, b in pairs(self.barns) do
         local key = string.format("dairyCore.barn(%d)", i)
@@ -2421,6 +2490,26 @@ function DairyCoreManager:_loadOwnFile()
     if path == nil then return end
     local xml = XMLFile.loadIfExists("dc_SaveXML", path, "dairyCore")
     if xml == nil then return end
+
+    -- A file with no settings element (written before this saved them): the defaults.
+    -- (No file at all: onMissionDelete already reset them.)
+    self:_applySettings(nil)
+    -- Before the barns: they fall back to defaultCollectionInterval.
+    local savedEnabled = xml:getInt("dairyCore.settings#enabled", OWN_FILE_NONE_NUMBER)
+    if savedEnabled ~= OWN_FILE_NONE_NUMBER then
+        local function num(attr)
+            local v = xml:getInt("dairyCore.settings#" .. attr, OWN_FILE_NONE_NUMBER)
+            if v == OWN_FILE_NONE_NUMBER then return nil end
+            return v
+        end
+        self:_applySettings({
+            enabled = savedEnabled ~= 0,
+            defaultCollectionInterval = num("defaultCollectionInterval"),
+            spoilageEnabled = xml:getInt("dairyCore.settings#spoilageEnabled", 1) ~= 0,
+            contractsEnabled = xml:getInt("dairyCore.settings#contractsEnabled", 1) ~= 0,
+            saleFeePer1000L = num("saleFeePer1000L"),
+        })
+    end
 
     self.nextContractId = xml:getInt("dairyCore#nextContractId", self.nextContractId or 1)
 
