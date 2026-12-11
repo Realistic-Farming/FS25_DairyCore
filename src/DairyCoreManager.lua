@@ -2078,18 +2078,24 @@ end
 -- Admin settings (ledger module and own file carry the same view)
 -- =========================================================
 
-function DairyCoreManager:_serializeSettings()
-    local s = self.settings
-    return { enabled = s.enabled ~= false, defaultCollectionInterval = s.defaultCollectionInterval,
-             spoilageEnabled = s.spoilageEnabled ~= false, contractsEnabled = s.contractsEnabled ~= false,
-             saleFeePer1000L = s.saleFeePer1000L }
-end
-
 local function clampSettingInt(v, range, default)
     v = tonumber(v)
     if v == nil or v ~= v then return default end
     v = math.floor(v + 0.5)
     return math.max(range.min, math.min(range.max, v))
+end
+
+-- The saved view is clamped the way a load clamps it, so a value written outside the
+-- range (a console write, a fraction) cannot make the own-file write throw and skip
+-- the barns and contracts that follow it.
+function DairyCoreManager:_serializeSettings()
+    local s = self.settings
+    local d = DairyCoreManager.defaultSettings()
+    local R = DairyCoreManager.SETTING_RANGES
+    return { enabled = s.enabled ~= false,
+             defaultCollectionInterval = clampSettingInt(s.defaultCollectionInterval, R.defaultCollectionInterval, d.defaultCollectionInterval),
+             spoilageEnabled = s.spoilageEnabled ~= false, contractsEnabled = s.contractsEnabled ~= false,
+             saleFeePer1000L = clampSettingInt(s.saleFeePer1000L, R.saleFeePer1000L, d.saleFeePer1000L) }
 end
 
 -- Apply a saved settings table. Nothing saved (an old save, or a ledger with no block)

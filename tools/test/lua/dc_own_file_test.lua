@@ -224,3 +224,21 @@ g_currentMission._isServer = false
 f:save()
 g_currentMission._isServer = true
 T.eq("F1 a client writes no file", DISK[PATH], nil)
+
+-- G: a value outside the range (a console write) cannot stop the own-file write, and is saved clamped
+DISK = {}
+newWorld(false)
+local g = boot()
+local gp = {
+  spec_husbandry = { unloadingStation = { fillLevels = {}, listeners = {} } }, spec_husbandryMilk = {},
+  getUniqueId = function() return "b1" end, getOwnerFarmId = function() return 1 end,
+  getNumOfAnimals = function() return 3 end,
+}
+g:_getOrCreateBarn("b1", 1, gp)
+g.settings.saleFeePer1000L = nil
+g.settings.defaultCollectionInterval = 500
+local okSave = pcall(function() g:save() end)
+T.ok("G1 the save does not throw on a nil fee", okSave)
+T.ok("G2 the barn after the settings is still written", DISK[PATH] ~= nil and DISK[PATH]["dairyCore.barn(0)#id"] == "b1")
+T.eq("G3 a nil fee is saved as the default", DISK[PATH] and DISK[PATH]["dairyCore.settings#saleFeePer1000L"], 11)
+T.eq("G4 an interval of 500 is saved as 72", DISK[PATH] and DISK[PATH]["dairyCore.settings#defaultCollectionInterval"], 72)
