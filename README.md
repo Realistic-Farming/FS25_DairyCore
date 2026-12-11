@@ -39,3 +39,4 @@ g_dairyCoreManager                  -- getfenv(0) same-mod fallback
 - Zero Precision Farming: if `FS25_precisionFarming` is present, DairyCore stands down.
 - Contract volume figures are tunable placeholders gated on the SDK per-cow yield curve (F12).
 - 26 languages ship from day one. Console command: `dairyStatus`.
+- Time Guard is optional. Without it the daily and hourly updates run from the game's own calendar messages (the ones Time Guard relays); `dairyStatus` prints `clock=timeguard` or `clock=calendar`.

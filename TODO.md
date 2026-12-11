@@ -125,3 +125,11 @@
 - [x] Soil's manager read from the mission at both sites; the harvest bus called with a dot, so both listeners register.
 - [~] In game (owed): TESTING row 505.
 - [ ] Feed-field designation opener: MAINTENANCE row 261, LATER until Wizard's call.
+
+## 2026-12-10: a clock without Time Guard (DairyCore T2)
+
+- [x] `_subscribeClock` falls back to `g_messageCenter` DAY_CHANGED and HOUR_CHANGED (`_subscribeClockFallback`); contracts settle from the day message, one settle per day crossed; hand-over to Time Guard registers the open contracts' accruals. Bar `dc_clock_fallback_test.lua`; battery `tools/test/mutate_dc_clock.py`.
+- [~] In game (owed): TESTING row.
+- [x] T8 with it: `_monotonicDay` reads `currentMonotonicDay` (the engine rescales `currentDay` when days per month changes), so milk age does not jump.
+- [ ] Not in this change: the milk read (T1), settings save (T5). Known limit: if Time Guard is removed and later reinstalled, the months or days the fallback settled may be settled again by Time Guard's saved cursor (suspected, not tested).
+
