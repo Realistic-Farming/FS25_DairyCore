@@ -159,3 +159,9 @@ cycle).
 - [x] Soil's manager is read from the mission (`g_currentMission.soilFertilityManager`) before the bare global, at both sites: the contract's organic credit (`_barnOrganicFraction`) and the harvest capture (`FeedProvenance:onHarvestCut`). Soil writes its global into its own mod environment, so the bare read was nil in a game.
 - [x] Soil's harvest bus is called with a dot, `bus.subscribe(name, fn)` and `bus.unsubscribe(name)`, the shape Soil publishes; the colon call registered nothing. Grain harvests now seed the feed provenance, with organic from Soil's certification; diseased harvested grain raises the farm's feed pool, and from the next day every barn on the farm carries a mycotoxin penalty; a diseased harvest of a designated feed field sets that barn's penalty at once.
 - The in-game check is TESTING row 505. Feed-field designation has no in-game opener since 2026-09-06 (MAINTENANCE row 261, LATER until Wizard's call).
+
+## 2026-12-10: a clock without Time Guard (Time Guard #11, DairyCore T2)
+
+- [x] With no Time Guard the daily herd update, hourly spoilage and collection round, and contract settlement run from the game's own DAY_CHANGED and HOUR_CHANGED messages (the ones Time Guard relays). A Time Guard that arrives later takes over. `dairyStatus` shows `clock=timeguard|calendar`.
+- [ ] Waits on the maintainers: whether Time Guard stays a soft dependency (recommended), contract term days against days per month, and the DairyCore rates per calendar unit (proposal on the repo).
+
