@@ -90,10 +90,14 @@ function DairyCoreManager:onMissionLoaded()
     self._discoveryRetries = 0
     self._discoveryTimer = 0
     self._discoveryPending = true
+    -- The manager outlives a mission: a stand-down belongs to this load only.
+    self.disabled = false
+    self:_releaseHeldOwnFile()
     -- Zero Precision Farming compatibility: stand down fully if PF is present.
     if g_modIsLoaded ~= nil and g_modIsLoaded["FS25_precisionFarming"] then
         self.disabled = true
         DCLogger.info("Precision Farming detected - DairyCore standing down")
+        self:_holdOwnFile()
         return
     end
 
@@ -131,6 +135,7 @@ function DairyCoreManager:onMissionLoaded()
 end
 
 function DairyCoreManager:onMissionDelete()
+    self:_releaseHeldOwnFile()
     self:_collectionRouteTeardown()
     self:_resetCollectionRefusalSession()
     self:_teardownMilkBreed()
@@ -143,6 +148,8 @@ function DairyCoreManager:onMissionDelete()
 end
 
 function DairyCoreManager:update(dt)
+    -- Precision Farming stand-down: a disabled mod binds, subscribes and routes nothing.
+    if self.disabled then return end
     if not self.bedrockBound then self:_bindBedrock() end
     if not self.clockBound then self:_subscribeClock() end
     self:_retryDiscovery(dt)
@@ -184,7 +191,42 @@ function DairyCoreManager:_retryDiscovery(dt)
     end
 end
 
+-- A stood-down mod does not load its own file, and a save that does not write a file
+-- removes it (measured in game: the engine drops a file the mod leaves unwritten). So the
+-- file as it was on load is held, and written back unchanged by the save. Nothing of the
+-- mod's own state goes into it: the mod never loaded that state.
+function DairyCoreManager:_holdOwnFile()
+    self:_releaseHeldOwnFile()
+    local path = self:_savePath()
+    if path == nil then return end
+    local ok, xml = pcall(XMLFile.loadIfExists, "dc_keepXML", path, "dairyCore")
+    if ok then self._heldOwnFile = xml end
+    if self._heldOwnFile == nil and fileExists ~= nil and fileExists(path) then
+        DCLogger.warning("DairyCore stand-down could not read %s: it will not be written back", path)
+    end
+end
+
+function DairyCoreManager:_releaseHeldOwnFile()
+    local xml = self._heldOwnFile
+    self._heldOwnFile = nil
+    if xml ~= nil then pcall(function() xml:delete() end) end
+end
+
+function DairyCoreManager:_saveHeldOwnFile()
+    if self._heldOwnFile == nil or self:_getLedger() ~= nil then return end
+    if g_currentMission == nil or not g_currentMission:getIsServer() then return end
+    local path = self:_savePath()
+    if path == nil then return end
+    local ok, saved = pcall(function() return self._heldOwnFile:saveTo(path) end)
+    if not ok or saved == false then
+        DCLogger.warning("DairyCore stand-down could not write %s back: %s", path, tostring(saved))
+    end
+end
+
 function DairyCoreManager:save()
+    -- A stood-down mod never loaded its file, so its state is empty: writing that would
+    -- replace the real file with an empty one. It writes back what it held instead.
+    if self.disabled then self:_saveHeldOwnFile() return end
     if self:_getLedger() ~= nil then return end
     if g_currentMission == nil or not g_currentMission:getIsServer() then return end
     self:_saveOwnFile()
