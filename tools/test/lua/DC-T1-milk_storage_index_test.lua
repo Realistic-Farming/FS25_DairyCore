@@ -136,3 +136,13 @@ local p7 = makeBarn(0)
 p7.spec_husbandry.unloadingStation.fillLevels = { [MILK] = 999 }
 local b7 = m5:_getOrCreateBarn("b7", 1, p7)
 T.eq("T7 a name-keyed station table is never read", m5:_milkLevel(b7, MILK), 0)
+
+-- A client attaches no listener and records no collection of its own.
+g_currentMission._isServer = false
+local mc = newManager()
+local pc = makeBarn(400)
+local bc = mc:_getOrCreateBarn("bc", 1, pc)
+mc:_attachStorageListeners(bc)
+T.eq("T8a a client attaches no listener", #pc._storage.listeners, 0)
+T.eq("T8b a client's barn is not marked bound", bc._storageListenerBound, nil)
+g_currentMission._isServer = true

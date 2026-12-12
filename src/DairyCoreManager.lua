@@ -1042,6 +1042,10 @@ end
 -- noticed the moment it happens rather than on the next hour tick.
 function DairyCoreManager:_attachStorageListeners(barn)
     if barn._storageListenerBound then return end
+    -- Server only: a collection is recorded by the server (the sale is server-only and
+    -- clients get barn state through the sync channel). The listener now reaches a real
+    -- Storage, so a client must not record collections of its own.
+    if not self:_isServer() then return end
     local storage = self:_milkStorageOf(barn)
     if storage == nil or storage.addFillLevelChangedListeners == nil then return end
     local listener = function(fillType, delta)
