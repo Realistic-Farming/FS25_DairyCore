@@ -126,6 +126,10 @@
 - [~] In game (owed): TESTING row 505.
 - [ ] Feed-field designation opener: MAINTENANCE row 261, LATER until Wizard's call.
 
+## 2026-12-12: barn milk read (audit finding DairyCore T1)
+
+- [x] The barn milk is read from the husbandry Storage at the numeric fill type index, not from the unloading station by name.
+- [~] In game (owed): see the PR.
 ## 2026-12-12: stand-down gates on update and save (DC-T3)
 
 - [x] `DairyCoreManager:update` returns when `self.disabled`; `:save` writes the held own file back (`_holdOwnFile`, `_saveHeldOwnFile`), never the mod's own state. Bar `dc_standdown_test.lua`; battery `tools/test/mutate_dc_standdown.py`.
