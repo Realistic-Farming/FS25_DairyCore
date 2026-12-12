@@ -949,25 +949,41 @@ end
 -- DC-9 / DC-21: the milk round. Detection, the rota and the office sale.
 -- =========================================================
 
--- The milk storage object on a dairy barn, ungated (F108). The husbandry's
--- unloading station is a Storage whose fillLevels hold the milk; reading the raw
--- Storage method bypasses UnloadingStation's farm-gated override, so a farm
--- resolution failure can never read zero and manufacture a phantom collection.
+-- The milk storage object on a dairy barn, ungated (F108). It is the husbandry's own
+-- Storage (PlaceableHusbandry.lua:89-92, spec.storage), the only object that holds the
+-- milk and the only one with fillLevels and the fill level listeners. The unloading and
+-- loading stations are routes over it: UnloadingStation has no fillLevels table, and its
+-- getFillLevel is farm-gated (UnloadingStation.lua:227-234).
 function DairyCoreManager:_milkStorageOf(barn)
     local p = barn ~= nil and barn._placeable
     if p == nil or p.spec_husbandry == nil then return nil end
-    return p.spec_husbandry.unloadingStation or p.spec_husbandry.loadingStation
+    return p.spec_husbandry.storage
 end
 
--- Raw ungated level for a fill type (Storage:getFillLevel semantics).
+-- Raw ungated level for a fill type (Storage:getFillLevel semantics). `fillType` is the
+-- fill type name used as the barn record key ("MILK"); Storage keys its levels by the
+-- numeric fill type index (Storage.lua:83, 278-280), so the name is resolved first.
 function DairyCoreManager:_milkLevel(barn, fillType)
     local storage = self:_milkStorageOf(barn)
     if storage == nil then return 0 end
-    if storage.fillLevels ~= nil then
-        return storage.fillLevels[fillType] or 0
+    local index = fillType
+    if type(fillType) == "string" then
+        index = nil
+        pcall(function()
+            local ftm = g_fillTypeManager
+            if ftm ~= nil then index = ftm:getFillTypeIndexByName(fillType) end
+        end)
     end
-    local ok, level = pcall(function() return storage:getFillLevel(fillType) end)
-    return ok and level or 0
+    if type(index) ~= "number" then return 0 end
+    local level
+    if type(storage.fillLevels) == "table" then
+        level = storage.fillLevels[index] or 0
+    else
+        local ok, v = pcall(function() return storage:getFillLevel(index) end)
+        level = ok and v or 0
+    end
+    if type(level) ~= "number" then return 0 end
+    return level
 end
 
 -- DC-9 3.2: compare a barn's current level against lastKnownMilkLevel. A drop is a
