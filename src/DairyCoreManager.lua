@@ -201,6 +201,9 @@ function DairyCoreManager:_holdOwnFile()
     if path == nil then return end
     local ok, xml = pcall(XMLFile.loadIfExists, "dc_keepXML", path, "dairyCore")
     if ok then self._heldOwnFile = xml end
+    if self._heldOwnFile == nil and fileExists ~= nil and fileExists(path) then
+        DCLogger.warning("DairyCore stand-down could not read %s: it will not be written back", path)
+    end
 end
 
 function DairyCoreManager:_releaseHeldOwnFile()
@@ -214,7 +217,10 @@ function DairyCoreManager:_saveHeldOwnFile()
     if g_currentMission == nil or not g_currentMission:getIsServer() then return end
     local path = self:_savePath()
     if path == nil then return end
-    pcall(function() self._heldOwnFile:saveTo(path) end)
+    local ok, saved = pcall(function() return self._heldOwnFile:saveTo(path) end)
+    if not ok or saved == false then
+        DCLogger.warning("DairyCore stand-down could not write %s back: %s", path, tostring(saved))
+    end
 end
 
 function DairyCoreManager:save()

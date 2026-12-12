@@ -14,12 +14,14 @@
 
 -- ── in-memory XMLFile (the subset the own-file path uses), counting creates ───
 local DISK, CREATES, SAVES, OPEN = {}, 0, 0, 0
+local UNREADABLE, SAVETO_FAILS = false, false
 local XF = {}
 XF.__index = XF
 XMLFile = {}
 function XMLFile.create(_, path, _) CREATES = CREATES + 1; return setmetatable({ path = path, data = {} }, XF) end
 function XMLFile.loadIfExists(name, path, _)
   if DISK[path] == nil then return nil end
+  if UNREADABLE and name == "dc_keepXML" then return nil end
   local copy = {}
   for k, v in pairs(DISK[path]) do copy[k] = v end
   if name == "dc_keepXML" then OPEN = OPEN + 1 end
@@ -38,6 +40,7 @@ function XF:save()
   DISK[self.path] = snap
 end
 function XF:saveTo(path)           -- the engine's saveXMLFileTo: the handle's content, to another path
+  if SAVETO_FAILS then return false end
   SAVES = SAVES + 1
   local snap = {}
   for k, v in pairs(self.data) do snap[k] = v end
@@ -280,3 +283,37 @@ FSBaseMission.update(g_currentMission, 600)
 T.eq("H2 it binds again", C.nsMods > 0 and C.hubMods > 0 and C.ticks > 0, true)
 FSCareerMissionInfo.saveToXMLFile()
 T.eq("H3 it saves again", CREATES, 1)
+
+-- I: a file the stand-down cannot hold, or cannot write back, is said in the log
+local WARN = {}
+local realWarn = Logging.warning
+Logging.warning = function(...) WARN[#WARN + 1] = table.concat({ ... }, " ") end
+fileExists = function(path) return DISK[path] ~= nil end
+g_modIsLoaded.FS25_precisionFarming = true
+world({})
+restore()
+UNREADABLE = true
+local i1 = DairyCoreManager.new()
+i1:onMissionLoaded()
+T.eq("I1 an unreadable own file is reported at load", #WARN, 1)
+T.eq("I2 the report names the path", (WARN[1] or ""):find(PATH, 1, true) ~= nil, true)
+UNREADABLE = false
+WARN = {}
+local i2 = DairyCoreManager.new()
+i2:onMissionLoaded()
+T.eq("I3 a readable file reports nothing", #WARN, 0)
+SAVETO_FAILS = true
+i2:save()
+T.eq("I4 a failed write-back is reported", #WARN, 1)
+SAVETO_FAILS = false
+WARN = {}
+DISK = {}
+SAVES = 0
+local i3 = DairyCoreManager.new()
+i3:onMissionLoaded()
+T.eq("I5 no own file at all (a first run with Precision Farming) reports nothing", #WARN, 0)
+i3:save()
+T.eq("I6 and writes nothing", SAVES, 0)
+Logging.warning = realWarn
+fileExists = nil
+g_modIsLoaded.FS25_precisionFarming = nil
