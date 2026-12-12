@@ -36,6 +36,6 @@ g_dairyCoreManager                  -- getfenv(0) same-mod fallback
 
 ## Notes
 
-- Zero Precision Farming: if `FS25_precisionFarming` is present, DairyCore stands down. Standing down means `update` and `save` return at once: no StateLedger, NetworkSync, Settings Hub or Time Guard registration, and no write to `FS25_DairyCore.xml`, so a save made with Precision Farming loaded keeps the file from before. The stand-down lasts for that mission load only.
+- Zero Precision Farming: if `FS25_precisionFarming` is present, DairyCore stands down. Standing down means `update` returns at once (no StateLedger, NetworkSync, Settings Hub or Time Guard registration) and `save` writes none of the mod's own state. A save drops a file its mod does not write, so the stood-down mod holds `FS25_DairyCore.xml` as it was on load and writes that back unchanged; a save made with Precision Farming loaded keeps the file from before. The stand-down lasts for that mission load only.
 - Contract volume figures are tunable placeholders gated on the SDK per-cow yield curve (F12).
 - 26 languages ship from day one. Console command: `dairyStatus`.
