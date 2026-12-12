@@ -1154,7 +1154,8 @@ function DairyCoreManager:_adminSellMilk(barn, quantity, source, nowHours, monot
         end
     end
 
-    local barnAvailable = self:_milkLevel(barn, fillType)
+    local barnAvailable = 0
+    if DairyConstants.SALE.BARN_MILK_SELLABLE then barnAvailable = self:_milkLevel(barn, fillType) end
     local totalAvailable = barnAvailable + tankRemoved
     if totalAvailable <= 0 then return nil, "no_milk" end
 

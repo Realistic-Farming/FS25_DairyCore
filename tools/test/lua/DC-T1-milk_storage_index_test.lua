@@ -98,6 +98,12 @@ local m3 = newManager()
 local p3 = makeBarn(900)
 local b3 = m3:_getOrCreateBarn("b3", 1, p3)
 m3:_observeBarnLevels(b3, 2412, 100)
+-- Shipped default: the barn milk is read but not sold (the sale design is still open).
+T.eq("T4-0 the barn milk is not sellable by default", DairyConstants.SALE.BARN_MILK_SELLABLE, false)
+local r0, s0 = m3:_adminSellMilk(b3, nil, SRC.rota, 2412, 100)
+T.eq("T4-1 the sale finds no milk while it is off", tostring(r0) .. "/" .. tostring(s0), "nil/no_milk")
+T.eq("T4-2 the Storage is untouched", p3._storage.fillLevels[MILK_INDEX], 900)
+DairyConstants.SALE.BARN_MILK_SELLABLE = true
 local removed, status = m3:_adminSellMilk(b3, nil, SRC.rota, 2412, 100)
 T.eq("T4a the sale removes the barn's milk", tostring(removed) .. "/" .. tostring(status), "900/ok")
 T.eq("T4b the Storage is empty", p3._storage.fillLevels[MILK_INDEX], 0)

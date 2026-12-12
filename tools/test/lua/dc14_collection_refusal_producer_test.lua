@@ -32,6 +32,9 @@
 --
 --!load: src/Logger.lua, src/DairyConstants.lua, src/FeedProvenance.lua, src/MilkTank.lua, src/DairyCoreManager.lua, src/DairyCollectionRefusal.lua, src/network/DairyCollectionStatusEvents.lua, src/DairyCollectionRoute.lua
 
+-- The sale logic is under test here, so the barn milk is sellable (the shipped default is false).
+DairyConstants.SALE.BARN_MILK_SELLABLE = true
+
 local MILK_NAME = DairyConstants.CONTRACTS.MILK_FILLTYPE
 local MILK_INDEX = 1
 local R = DairyConstants.COLLECTION_REFUSAL
