@@ -46,6 +46,23 @@ local function _tr(key, fallback)
     return text
 end
 
+-- The five admin settings: defaults and the ranges the hub registers them with.
+DairyCoreManager.SETTINGS_LEDGER = "DairyCore_Settings"
+DairyCoreManager.SETTING_RANGES = {
+    defaultCollectionInterval = { min = 4, max = 72 },
+    saleFeePer1000L = { min = DairyConstants.SALE.FEE_MIN_PER_1000L, max = DairyConstants.SALE.FEE_MAX_PER_1000L },
+}
+
+function DairyCoreManager.defaultSettings()
+    return {
+        enabled                 = true,
+        defaultCollectionInterval = DairyConstants.COLLECTION.DEFAULT_INTERVAL_HOURS,
+        spoilageEnabled         = true,
+        contractsEnabled        = true,
+        saleFeePer1000L         = DairyConstants.SALE.FEE_PER_1000L,
+    }
+end
+
 function DairyCoreManager.new()
     local self = setmetatable({}, DairyCoreManager_mt)
     self.barns        = {}      -- barnId -> barn record
@@ -54,14 +71,10 @@ function DairyCoreManager.new()
     self.disabled     = false   -- true when Precision Farming is present
     self.bedrockBound = false
     self.clockBound   = false
+    self.clockFallbackBound = false   -- subscribed to the game's own calendar messages
+    self.clockSource  = "none"       -- none | timeguard | calendar
     self.actionsBound = false
-    self.settings = {
-        enabled                 = true,
-        defaultCollectionInterval = DairyConstants.COLLECTION.DEFAULT_INTERVAL_HOURS,
-        spoilageEnabled         = true,
-        contractsEnabled        = true,
-        saleFeePer1000L         = DairyConstants.SALE.FEE_PER_1000L,
-    }
+    self.settings = DairyCoreManager.defaultSettings()
     -- FP-1: the feed provenance ledger (authority #5). DairyCore is the sole writer.
     self.feedProvenance = FeedProvenance.new(self)
     -- DC-25: the milk tank registry.
@@ -138,8 +151,12 @@ function DairyCoreManager:onMissionDelete()
         pcall(function() g_messageCenter:unsubscribeAll(self) end)
     end
     self:_unbindHarvestBus()
+    self:_unsubscribeClockFallback()
+    self.clockSource = "none"
     self.bedrockBound = false
     self.clockBound   = false
+    -- The manager is built once per process: the next save starts from the defaults.
+    self.settings = DairyCoreManager.defaultSettings()
 end
 
 function DairyCoreManager:update(dt)
@@ -1017,7 +1034,9 @@ function DairyCoreManager:_monotonicDay()
     local day = 0
     pcall(function()
         local env = g_currentMission and g_currentMission.environment
-        day = env and env.currentDay or 0
+        -- The monotonic day, never currentDay: the engine rescales currentDay when the
+        -- days-per-month setting changes at a season change, which would jump milk age.
+        day = env and (env.currentMonotonicDay or env.currentDay) or 0
     end)
     return day
 end
@@ -1785,10 +1804,98 @@ end
 function DairyCoreManager:_subscribeClock()
     if self.clockBound then return end
     local tg = self:_getTimeGuard()
-    if tg == nil or tg.subscribeTick == nil then return end
-    tg:subscribeTick("day", "DairyCore_daily", function(ctx) self:onDayTick(ctx) end)
-    tg:subscribeTick("hour", "DairyCore_collection", function(ctx) self:onCollectionHourTick(ctx) end)
-    self.clockBound = true
+    if tg ~= nil and tg.subscribeTick ~= nil then
+        -- Time Guard is here (it may arrive after the fallback started): hand over.
+        -- The fallback is released only after both subscriptions took, so a failing
+        -- Time Guard leaves the calendar clock running.
+        local okSub = pcall(function()
+            tg:subscribeTick("day", "DairyCore_daily", function(ctx) self:onDayTick(ctx) end)
+            tg:subscribeTick("hour", "DairyCore_collection", function(ctx) self:onCollectionHourTick(ctx) end)
+        end)
+        if not okSub then
+            self:_subscribeClockFallback()
+            return
+        end
+        local handedOver = self:_unsubscribeClockFallback()
+        self.clockBound = true
+        self.clockSource = "timeguard"
+        if handedOver then self:_registerOpenContractAccruals() end
+        return
+    end
+    self:_subscribeClockFallback()
+end
+
+-- Without Time Guard the mod runs the SAME daily and hourly updates from the game's own
+-- calendar messages (the ones Time Guard itself relays), so a herd still ages, milk
+-- still spoils and a rota or contract still runs. Nothing runs on real milliseconds.
+-- It is retried every frame while Time Guard is absent, so a Time Guard that comes up
+-- later takes over (see _subscribeClock). Idempotent.
+function DairyCoreManager:_subscribeClockFallback()
+    if self.clockFallbackBound then return end
+    if g_messageCenter == nil or MessageType == nil
+       or MessageType.DAY_CHANGED == nil or MessageType.HOUR_CHANGED == nil then
+        return
+    end
+    g_messageCenter:subscribe(MessageType.DAY_CHANGED, self.onFallbackDay, self)
+    g_messageCenter:subscribe(MessageType.HOUR_CHANGED, self.onFallbackHour, self)
+    self.clockFallbackBound = true
+    self.clockSource = "calendar"
+    self._fallbackLastDay = nil
+    DCLogger.info("Time Guard not found: daily and hourly updates run from the game calendar")
+end
+
+--- Returns true when a fallback subscription was removed.
+function DairyCoreManager:_unsubscribeClockFallback()
+    if not self.clockFallbackBound then return false end
+    if g_messageCenter ~= nil and MessageType ~= nil then
+        pcall(function()
+            g_messageCenter:unsubscribe(MessageType.DAY_CHANGED, self)
+            g_messageCenter:unsubscribe(MessageType.HOUR_CHANGED, self)
+        end)
+    end
+    self.clockFallbackBound = false
+    self._fallbackLastDay = nil
+    self.clockSource = "none"
+    return true
+end
+
+--- The tick context Time Guard would give: the monotonic day (never the wrapping day).
+function DairyCoreManager:_fallbackContext(event)
+    local env = g_currentMission ~= nil and g_currentMission.environment or nil
+    local day = env ~= nil and (env.currentMonotonicDay or env.currentDay) or 0
+    return { monotonicDay = day, tickEvent = event }
+end
+
+function DairyCoreManager:onFallbackHour()
+    self:onCollectionHourTick(self:_fallbackContext("hour"))
+end
+
+function DairyCoreManager:onFallbackDay()
+    local ctx = self:_fallbackContext("day")
+    self:onDayTick(ctx)
+    if not self:_isServer() or self.disabled then return end
+    -- Contracts settle through a Time Guard accrual; with none, settle them here, one
+    -- settle per day crossed (a sleep that skips days still pays each of them).
+    local last = self._fallbackLastDay
+    self._fallbackLastDay = ctx.monotonicDay
+    local crossed = 1
+    if last ~= nil and ctx.monotonicDay > last then crossed = ctx.monotonicDay - last end
+    local ids = {}
+    for id, c in pairs(self.contracts) do
+        if not c.settled then ids[#ids + 1] = id end
+    end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        self:_settleContractDay(id, { boundariesCrossed = crossed })
+    end
+end
+
+--- After a hand-over to Time Guard: contracts made or loaded without it have no accrual.
+function DairyCoreManager:_registerOpenContractAccruals()
+    if not self:_isServer() then return end
+    for id, c in pairs(self.contracts) do
+        if not c.settled then self:_registerContractAccrual(id) end
+    end
 end
 
 -- Time Guard fires its ticks on ALL peers by deliberate design and says so in its
@@ -1870,6 +1977,12 @@ function DairyCoreManager:_bindBedrock()
 
     local ledger = self:_getLedger()
     if ledger ~= nil then
+        -- The admin settings first: StateLedger delivers in registration order, and the
+        -- barns read defaultCollectionInterval as a fallback.
+        ledger:registerModule(DairyCoreManager.SETTINGS_LEDGER, {
+            serialize   = function() return self:_serializeSettings() end,
+            deserialize = function(data) self:_applySettings(data) end,
+        })
         ledger:registerModule(DairyCoreManager.LEDGER_BARNS, {
             serialize   = function() return self:_serializeBarns() end,
             deserialize = function(data) self:_deserializeBarns(data) end,
@@ -1926,9 +2039,13 @@ function DairyCoreManager:_bindBedrock()
     if hub ~= nil then
         hub:registerModule("DairyCore", {
             selfPersisted = true,
+            -- The hub does not restore a selfPersisted module: it shows the value this mod loaded.
+            read = function(key) return self.settings[key] end,
             adminSettings = {
                 { id = "enabled", type = "bool", default = true, adminOnly = true, label = "Dairy Core Enabled" },
-                { id = "defaultCollectionInterval", type = "int", default = 24, min = 4, max = 72,
+                { id = "defaultCollectionInterval", type = "int", default = DairyConstants.COLLECTION.DEFAULT_INTERVAL_HOURS,
+                  min = DairyCoreManager.SETTING_RANGES.defaultCollectionInterval.min,
+                  max = DairyCoreManager.SETTING_RANGES.defaultCollectionInterval.max,
                   adminOnly = true, label = "Default Collection Interval (h)" },
                 { id = "spoilageEnabled", type = "bool", default = true, adminOnly = true, label = "Milk Spoilage" },
                 { id = "contractsEnabled", type = "bool", default = true, adminOnly = true, label = "Dairy Contracts" },
@@ -1955,6 +2072,49 @@ function DairyCoreManager:_bindBedrock()
     end
 
     if bound then self.bedrockBound = true end
+end
+
+-- =========================================================
+-- Admin settings (ledger module and own file carry the same view)
+-- =========================================================
+
+local function clampSettingInt(v, range, default)
+    v = tonumber(v)
+    if v == nil or v ~= v then return default end
+    v = math.floor(v + 0.5)
+    return math.max(range.min, math.min(range.max, v))
+end
+
+-- The saved view is clamped the way a load clamps it, so a value written outside the
+-- range (a console write, a fraction) cannot make the own-file write throw and skip
+-- the barns and contracts that follow it.
+function DairyCoreManager:_serializeSettings()
+    local s = self.settings
+    local d = DairyCoreManager.defaultSettings()
+    local R = DairyCoreManager.SETTING_RANGES
+    return { enabled = s.enabled ~= false,
+             defaultCollectionInterval = clampSettingInt(s.defaultCollectionInterval, R.defaultCollectionInterval, d.defaultCollectionInterval),
+             spoilageEnabled = s.spoilageEnabled ~= false, contractsEnabled = s.contractsEnabled ~= false,
+             saleFeePer1000L = clampSettingInt(s.saleFeePer1000L, R.saleFeePer1000L, d.saleFeePer1000L) }
+end
+
+-- Apply a saved settings table. Nothing saved (an old save, or a ledger with no block)
+-- means the defaults: the manager is built once per process, so the previous save's
+-- values must not carry over. A value out of range loads at the nearest limit.
+function DairyCoreManager:_applySettings(data)
+    local d = DairyCoreManager.defaultSettings()
+    if type(data) ~= "table" then
+        self.settings = d
+        return
+    end
+    local R = DairyCoreManager.SETTING_RANGES
+    self.settings = {
+        enabled = data.enabled ~= false,
+        defaultCollectionInterval = clampSettingInt(data.defaultCollectionInterval, R.defaultCollectionInterval, d.defaultCollectionInterval),
+        spoilageEnabled = data.spoilageEnabled ~= false,
+        contractsEnabled = data.contractsEnabled ~= false,
+        saleFeePer1000L = clampSettingInt(data.saleFeePer1000L, R.saleFeePer1000L, d.saleFeePer1000L),
+    }
 end
 
 -- =========================================================
@@ -2242,6 +2402,15 @@ function DairyCoreManager:_saveOwnFile()
 
     xml:setInt("dairyCore#nextContractId", math.floor(self.nextContractId or 1))
 
+    local st = self:_serializeSettings()
+    -- Switches are stored as 0 or 1 (like every flag in this file); the absence sentinel
+    -- of an old file is -1, which no value of either kind can be.
+    xml:setInt("dairyCore.settings#enabled", st.enabled and 1 or 0)
+    xml:setInt("dairyCore.settings#defaultCollectionInterval", st.defaultCollectionInterval)
+    xml:setInt("dairyCore.settings#spoilageEnabled", st.spoilageEnabled and 1 or 0)
+    xml:setInt("dairyCore.settings#contractsEnabled", st.contractsEnabled and 1 or 0)
+    xml:setInt("dairyCore.settings#saleFeePer1000L", st.saleFeePer1000L)
+
     local i = 0
     for barnId, b in pairs(self.barns) do
         local key = string.format("dairyCore.barn(%d)", i)
@@ -2327,6 +2496,26 @@ function DairyCoreManager:_loadOwnFile()
     if path == nil then return end
     local xml = XMLFile.loadIfExists("dc_SaveXML", path, "dairyCore")
     if xml == nil then return end
+
+    -- A file with no settings element (written before this saved them): the defaults.
+    -- (No file at all: onMissionDelete already reset them.)
+    self:_applySettings(nil)
+    -- Before the barns: they fall back to defaultCollectionInterval.
+    local savedEnabled = xml:getInt("dairyCore.settings#enabled", OWN_FILE_NONE_NUMBER)
+    if savedEnabled ~= OWN_FILE_NONE_NUMBER then
+        local function num(attr)
+            local v = xml:getInt("dairyCore.settings#" .. attr, OWN_FILE_NONE_NUMBER)
+            if v == OWN_FILE_NONE_NUMBER then return nil end
+            return v
+        end
+        self:_applySettings({
+            enabled = savedEnabled ~= 0,
+            defaultCollectionInterval = num("defaultCollectionInterval"),
+            spoilageEnabled = xml:getInt("dairyCore.settings#spoilageEnabled", 1) ~= 0,
+            contractsEnabled = xml:getInt("dairyCore.settings#contractsEnabled", 1) ~= 0,
+            saleFeePer1000L = num("saleFeePer1000L"),
+        })
+    end
 
     self.nextContractId = xml:getInt("dairyCore#nextContractId", self.nextContractId or 1)
 
@@ -2783,6 +2972,9 @@ function DairyCoreManager:consoleCommandStatus()
         RLBridge.active and "Ritter" or "Standard", self:_countBarns(),
         (function() local n=0 for _ in pairs(self.contracts) do n=n+1 end return n end)(),
         tostring(self.bedrockBound)))
+    -- Theme 1: say where the clock comes from (timeguard | calendar | none).
+    table.insert(lines, string.format("  clock=%s%s", tostring(self.clockSource or "none"),
+        self.clockSource == "calendar" and " (no Time Guard: game calendar messages)" or ""))
     for barnId, b in pairs(self.barns) do
         local eff = self:getEffectiveQualityTier(b)
         local milkFill = DairyConstants.CONTRACTS.MILK_FILLTYPE
