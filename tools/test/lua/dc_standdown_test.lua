@@ -4,23 +4,26 @@
 -- file. update() and save() did not check the flag: every frame still bound StateLedger,
 -- NetworkSync, Settings Hub and Time Guard, and save() with no StateLedger wrote an EMPTY
 -- FS25_DairyCore.xml over the real one (barns, rota, provenance, contracts lost) for a player
--- who ran Precision Farming for a session and then removed it. Every PF row goes through the
+-- who ran Precision Farming for a session and then removed it. Gating alone is not enough: the
+-- engine drops a file a mod leaves unwritten in a save (measured in game), so a stood-down mod
+-- writes back the file it held at load, unchanged. Every PF row goes through the
 -- hooks the real main.lua installs (loadMission00Finished, FSBaseMission.update,
 -- FSCareerMissionInfo.saveToXMLFile, FSBaseMission.delete), with an in-memory XML file.
 --
 --!load: src/Logger.lua, src/DairyConstants.lua, src/FeedProvenance.lua, src/DairyCoreManager.lua, src/DairyCollectionRefusal.lua, src/network/DairyCollectionStatusEvents.lua, src/DairyCollectionRoute.lua, tools/test/lua/standdown_hooks_stub.lua, main.lua
 
 -- ── in-memory XMLFile (the subset the own-file path uses), counting creates ───
-local DISK, CREATES, SAVES = {}, 0, 0
+local DISK, CREATES, SAVES, OPEN = {}, 0, 0, 0
 local XF = {}
 XF.__index = XF
 XMLFile = {}
 function XMLFile.create(_, path, _) CREATES = CREATES + 1; return setmetatable({ path = path, data = {} }, XF) end
-function XMLFile.loadIfExists(_, path, _)
+function XMLFile.loadIfExists(name, path, _)
   if DISK[path] == nil then return nil end
   local copy = {}
   for k, v in pairs(DISK[path]) do copy[k] = v end
-  return setmetatable({ path = path, data = copy }, XF)
+  if name == "dc_keepXML" then OPEN = OPEN + 1 end
+  return setmetatable({ path = path, data = copy, name = name }, XF)
 end
 function XF:setString(k, v) self.data[k] = tostring(v) end
 function XF:setInt(k, v)    self.data[k] = math.floor(v) end
@@ -34,7 +37,14 @@ function XF:save()
   for k, v in pairs(self.data) do snap[k] = v end
   DISK[self.path] = snap
 end
-function XF:delete() end
+function XF:saveTo(path)           -- the engine's saveXMLFileTo: the handle's content, to another path
+  SAVES = SAVES + 1
+  local snap = {}
+  for k, v in pairs(self.data) do snap[k] = v end
+  DISK[path] = snap
+  return true
+end
+function XF:delete() if self.name == "dc_keepXML" then OPEN = OPEN - 1 end end
 function XF:iterate(base, fn)
   local i = 0
   while true do
@@ -89,6 +99,12 @@ local function savedBarn(id, score)
 end
 
 -- The "real file": written by an earlier session that did not run PF.
+local GOLD
+local function restore()
+  local snap = {}
+  for k, v in pairs(GOLD) do snap[k] = v end
+  DISK[PATH] = snap
+end
 local function realFile()
   DISK = {}
   world({})
@@ -101,9 +117,16 @@ local function realFile()
   m.nextContractId = 12
   m:_saveOwnFile()
   g_modIsLoaded.FS25_precisionFarming = prev
+  GOLD = {}
+  for k, v in pairs(DISK[PATH]) do GOLD[k] = v end
   return bytes(PATH)
 end
 
+-- The engine's own part of a save (the function main.lua appends to) removes a file the mod does not
+-- write again: measured in game, a save by a mod that left its file alone ended with no file.
+local realSave = FSCareerMissionInfo.saveToXMLFile
+FSCareerMissionInfo.saveToXMLFile = function(...) DISK[PATH] = nil return realSave(...) end
+-- main.lua appended its hook to the stub already; model the engine by wrapping the appended chain
 local mgr = g_dairyCoreManager          -- built by the real main.lua
 
 -- ── G: the same hooks drive a normal mission (no PF): the stand-down gates must not leak ──
@@ -160,36 +183,46 @@ T.eq("A8 no bind, retry, discovery or route work ran in update", spyTotal(), 0)
 T.eq("A9 discovery is not left to retry", mgr._discoveryRetries, 0)
 FSCareerMissionInfo.saveToXMLFile()
 T.eq("A10 the save hook created no file", CREATES, 0)
-T.eq("A11 the save hook wrote nothing", SAVES, 0)
+T.eq("A11 the held file was written back once", SAVES, 1)
 T.eq("A12 the own file is byte-identical", bytes(PATH), before)
+T.eq("A12b the held handle is open until the mission ends", OPEN, 1)
 T.eq("A13 [precondition] the manager never loaded the file", mgr:_countBarns(), 0)
 -- A second save and the mission delete (the engine saves again and then tears down)
 FSCareerMissionInfo.saveToXMLFile()
+T.eq("A14 still byte-identical after a second save", bytes(PATH), before)
 FSBaseMission.delete()
-FSCareerMissionInfo.saveToXMLFile()
-T.eq("A14 still byte-identical after more saves and the delete", bytes(PATH), before)
+T.eq("A14b the held handle is released at the mission delete", OPEN, 0)
 T.eq("A15 still nothing registered after the delete", C.ledgerMods + C.nsMods + C.hubMods + C.ticks, 0)
 
 -- ── B: PF loaded with a StateLedger present ──────────────────────────────────
 world({ ledger = true })
+restore()
+SAVES = 0
 Mission00.loadMission00Finished()
 for _ = 1, 8 do FSBaseMission.update(g_currentMission, 600) end
 FSCareerMissionInfo.saveToXMLFile()
 T.eq("B1 ledger: no module registered per frame", C.ledgerMods, 0)
 T.eq("B2 ledger: NetworkSync and hub and Time Guard quiet too", C.nsMods + C.hubMods + C.ticks, 0)
-T.eq("B3 ledger: the own file is byte-identical", bytes(PATH), before)
+T.eq("B3 ledger: the mod writes nothing", SAVES, 0)
+FSBaseMission.delete()
+T.eq("B4 ledger: no handle left open", OPEN, 0)
 
 -- ── C: PF on a client ────────────────────────────────────────────────────────
 world({ server = false })
+restore()
+SAVES, CREATES = 0, 0
 Mission00.loadMission00Finished()
 for _ = 1, 8 do FSBaseMission.update(g_currentMission, 600) end
 FSCareerMissionInfo.saveToXMLFile()
 T.eq("C1 client: nothing registered", C.ledgerMods + C.nsMods + C.hubMods + C.ticks, 0)
-T.eq("C2 client: byte-identical", bytes(PATH), before)
+T.eq("C2 client: nothing written", SAVES + CREATES, 0)
+FSBaseMission.delete()
+T.eq("C3 client: no handle left open", OPEN, 0)
 
 -- ── D: next session without PF: the data survived and the mod runs as before ──
 g_modIsLoaded.FS25_precisionFarming = nil
 world({})
+restore()
 local d = DairyCoreManager.new()
 d._markBarnsDirty = function() end
 d:onMissionLoaded()

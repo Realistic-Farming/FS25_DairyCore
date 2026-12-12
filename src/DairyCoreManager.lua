@@ -92,10 +92,12 @@ function DairyCoreManager:onMissionLoaded()
     self._discoveryPending = true
     -- The manager outlives a mission: a stand-down belongs to this load only.
     self.disabled = false
+    self:_releaseHeldOwnFile()
     -- Zero Precision Farming compatibility: stand down fully if PF is present.
     if g_modIsLoaded ~= nil and g_modIsLoaded["FS25_precisionFarming"] then
         self.disabled = true
         DCLogger.info("Precision Farming detected - DairyCore standing down")
+        self:_holdOwnFile()
         return
     end
 
@@ -140,6 +142,7 @@ function DairyCoreManager:onMissionDelete()
         pcall(function() g_messageCenter:unsubscribeAll(self) end)
     end
     self:_unbindHarvestBus()
+    self:_releaseHeldOwnFile()
     self.bedrockBound = false
     self.clockBound   = false
 end
@@ -188,10 +191,36 @@ function DairyCoreManager:_retryDiscovery(dt)
     end
 end
 
+-- A stood-down mod does not load its own file, and a save that does not write a file
+-- removes it (measured in game: the engine drops a file the mod leaves unwritten). So the
+-- file as it was on load is held, and written back unchanged by the save. Nothing of the
+-- mod's own state goes into it: the mod never loaded that state.
+function DairyCoreManager:_holdOwnFile()
+    self:_releaseHeldOwnFile()
+    local path = self:_savePath()
+    if path == nil then return end
+    local ok, xml = pcall(XMLFile.loadIfExists, "dc_keepXML", path, "dairyCore")
+    if ok then self._heldOwnFile = xml end
+end
+
+function DairyCoreManager:_releaseHeldOwnFile()
+    local xml = self._heldOwnFile
+    self._heldOwnFile = nil
+    if xml ~= nil then pcall(function() xml:delete() end) end
+end
+
+function DairyCoreManager:_saveHeldOwnFile()
+    if self._heldOwnFile == nil or self:_getLedger() ~= nil then return end
+    if g_currentMission == nil or not g_currentMission:getIsServer() then return end
+    local path = self:_savePath()
+    if path == nil then return end
+    pcall(function() self._heldOwnFile:saveTo(path) end)
+end
+
 function DairyCoreManager:save()
-    -- A stood-down mod never loaded its file, so its state is empty: writing it would
-    -- replace the real file with an empty one.
-    if self.disabled then return end
+    -- A stood-down mod never loaded its file, so its state is empty: writing that would
+    -- replace the real file with an empty one. It writes back what it held instead.
+    if self.disabled then self:_saveHeldOwnFile() return end
     if self:_getLedger() ~= nil then return end
     if g_currentMission == nil or not g_currentMission:getIsServer() then return end
     self:_saveOwnFile()

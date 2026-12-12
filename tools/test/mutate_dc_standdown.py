@@ -4,7 +4,8 @@
 #
 # Every anchor must apply EXACTLY once; restore is proved by sha256. "ANCHOR MISMATCH" never
 # counts as a kill. KILLED* means killed only by a Lua error: a weak kill, treated as a failure.
-# Not run: a save gate that holds only without a ledger (the next line of save() already returns
+# Not run: releasing the held file at the top of onMissionLoaded (_holdOwnFile releases first, and
+# the delete hook releases at the end of every mission, so no row can see it); a save gate that holds only without a ledger (the next line of save() already returns
 # when a ledger is present, so no behaviour differs).
 # Run it alone, from the repo root:  python3 tools/test/mutate_dc_standdown.py [id-prefix ...]
 import hashlib, os, re, subprocess, sys
@@ -15,7 +16,7 @@ def p(rel): return os.path.join(ROOT, rel)
 MGR = "src/DairyCoreManager.lua"
 MAIN = "main.lua"
 GATE_U = "    -- Precision Farming stand-down: a disabled mod binds, subscribes and routes nothing.\n    if self.disabled then return end\n"
-GATE_S = "    -- A stood-down mod never loaded its file, so its state is empty: writing it would\n    -- replace the real file with an empty one.\n    if self.disabled then return end\n"
+GATE_S = "    -- A stood-down mod never loaded its file, so its state is empty: writing that would\n    -- replace the real file with an empty one. It writes back what it held instead.\n    if self.disabled then self:_saveHeldOwnFile() return end\n"
 BINDS = "    if not self.bedrockBound then self:_bindBedrock() end\n    if not self.clockBound then self:_subscribeClock() end\n"
 
 MUTATIONS = [
@@ -44,7 +45,7 @@ MUTATIONS = [
   [('g_modIsLoaded["FS25_precisionFarming"] then\n        self.disabled = true', 'g_modIsLoaded["FS25_precisionfarming"] then\n        self.disabled = true', 1)],
   "the PF check reads another key"),
  ("S10-stand-down-does-not-return", MGR,
-  [('standing down")\n        return\n    end\n\n    RLBridge:init()', 'standing down")\n    end\n\n    RLBridge:init()', 1)],
+  [('self:_holdOwnFile()\n        return\n    end\n\n    RLBridge:init()', 'self:_holdOwnFile()\n    end\n\n    RLBridge:init()', 1)],
   "the stand-down falls through into the normal load"),
  ("S11-save-hook-dropped", MAIN,
   [("local function onMissionSave()\n    dairyCore:save()\nend", "local function onMissionSave()\nend", 1)],
@@ -61,6 +62,27 @@ MUTATIONS = [
  ("S15-disabled-never-reset", MGR,
   [("    -- The manager outlives a mission: a stand-down belongs to this load only.\n    self.disabled = false\n", "", 1)],
   "a PF mission leaves every later mission in the same process stood down"),
+ ("S17-file-not-held", MGR,
+  [("        self:_holdOwnFile()\n        return\n", "        return\n", 1)],
+  "the stand-down keeps nothing, so the engine drops the real file at the next save"),
+ ("S18-held-file-not-written-back", MGR,
+  [(GATE_S, GATE_S.replace("self:_saveHeldOwnFile() return end", "return end"), 1)],
+  "the save returns without writing the held file back: the engine removes it"),
+ ("S19-held-file-leaks-at-delete", MGR,
+  [("    self:_unbindHarvestBus()\n    self:_releaseHeldOwnFile()\n", "    self:_unbindHarvestBus()\n", 1)],
+  "the held file handle is never closed"),
+ ("S20-held-write-ignores-ledger", MGR,
+  [("    if self._heldOwnFile == nil or self:_getLedger() ~= nil then return end", "    if self._heldOwnFile == nil then return end", 1)],
+  "with StateLedger present the stood-down mod still writes an own file"),
+ ("S21-held-write-on-client", MGR,
+  [("    if self._heldOwnFile == nil or self:_getLedger() ~= nil then return end\n    if g_currentMission == nil or not g_currentMission:getIsServer() then return end\n", "    if self._heldOwnFile == nil or self:_getLedger() ~= nil then return end\n", 1)],
+  "a client writes the held file"),
+ ("S22-held-written-to-wrong-path", MGR,
+  [("    pcall(function() self._heldOwnFile:saveTo(path) end)", "    pcall(function() self._heldOwnFile:saveTo(path .. \".bak\") end)", 1)],
+  "the held file goes to another path"),
+ ("S23-held-write-creates-empty-file", MGR,
+  [("    pcall(function() self._heldOwnFile:saveTo(path) end)", "    self:_saveOwnFile()", 1)],
+  "the stand-down writes the mod's empty own state instead of the held file"),
  ("S16-delete-hook-skips-teardown", MAIN,
   [("local function onMissionDelete()\n    dairyCore:onMissionDelete()\n", "local function onMissionDelete()\n", 1)],
   "mission delete never tears the manager down, so a second mission starts bound"),
