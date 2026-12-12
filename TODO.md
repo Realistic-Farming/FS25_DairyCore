@@ -140,3 +140,9 @@
 - [~] In game (owed): set Milk Sale Fee to a non-default value, save, reload, with and without StateLedger.
 - [ ] Gap: a client does not receive the settings (the hub never calls `onChange` for a selfPersisted module there).
 - [ ] Not changed (D3): `registerMilkTank` has no caller in the repo, so the milk tank registry is empty and nothing is lost today; when it is wired, the own file must carry it. Breed shares are not read back from the own file on purpose (`_readMilkBreedOwnFile`, DC-27); reading them back reverses that design choice and needs the maintainers.
+## 2026-12-12: stand-down gates on update and save (DC-T3)
+
+- [x] `DairyCoreManager:update` returns when `self.disabled`; `:save` writes the held own file back (`_holdOwnFile`, `_saveHeldOwnFile`), never the mod's own state. Bar `dc_standdown_test.lua`; battery `tools/test/mutate_dc_standdown.py`.
+- [x] In game (single player, no StateLedger): file byte-identical after a Precision Farming save (development: emptied).
+- [~] Owed: with StateLedger installed, multiplayer, and a real barn in the file (the test save had none).
+- [x] `onMissionLoaded` clears `disabled` first, so a Precision Farming mission does not leave the next mission in the same process stood down.
