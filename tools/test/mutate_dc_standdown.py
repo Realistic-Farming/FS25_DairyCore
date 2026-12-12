@@ -69,7 +69,7 @@ MUTATIONS = [
   [(GATE_S, GATE_S.replace("self:_saveHeldOwnFile() return end", "return end"), 1)],
   "the save returns without writing the held file back: the engine removes it"),
  ("S19-held-file-leaks-at-delete", MGR,
-  [("    self:_unbindHarvestBus()\n    self:_releaseHeldOwnFile()\n", "    self:_unbindHarvestBus()\n", 1)],
+  [("function DairyCoreManager:onMissionDelete()\n    self:_releaseHeldOwnFile()\n", "function DairyCoreManager:onMissionDelete()\n", 1)],
   "the held file handle is never closed"),
  ("S20-held-write-ignores-ledger", MGR,
   [("    if self._heldOwnFile == nil or self:_getLedger() ~= nil then return end", "    if self._heldOwnFile == nil then return end", 1)],

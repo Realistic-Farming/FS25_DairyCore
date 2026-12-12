@@ -135,6 +135,7 @@ function DairyCoreManager:onMissionLoaded()
 end
 
 function DairyCoreManager:onMissionDelete()
+    self:_releaseHeldOwnFile()
     self:_collectionRouteTeardown()
     self:_resetCollectionRefusalSession()
     self:_teardownMilkBreed()
@@ -142,7 +143,6 @@ function DairyCoreManager:onMissionDelete()
         pcall(function() g_messageCenter:unsubscribeAll(self) end)
     end
     self:_unbindHarvestBus()
-    self:_releaseHeldOwnFile()
     self.bedrockBound = false
     self.clockBound   = false
 end
