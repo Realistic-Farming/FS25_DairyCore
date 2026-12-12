@@ -165,3 +165,8 @@ cycle).
 - [x] With no Time Guard the daily herd update, hourly spoilage and collection round, and contract settlement run from the game's own DAY_CHANGED and HOUR_CHANGED messages (the ones Time Guard relays). A Time Guard that arrives later takes over. `dairyStatus` shows `clock=timeguard|calendar`.
 - [ ] Waits on the maintainers: whether Time Guard stays a soft dependency (recommended), contract term days against days per month, and the DairyCore rates per calendar unit (proposal on the repo).
 
+## 2026-12-12: a stood-down DairyCore does nothing and never writes (persistence audit, DC-T3)
+
+- [x] With Precision Farming loaded, `update` returns at once and `save` writes none of the mod's state; it writes back the file it held at load, unchanged, because a save drops a file its mod leaves unwritten (seen in game). Before, every frame still bound StateLedger, NetworkSync, Settings Hub and Time Guard, and a save with no StateLedger wrote an empty `FS25_DairyCore.xml` over the real one (barns, rota, provenance, contracts lost) for a player who ran Precision Farming for a session and then removed it.
+- [x] Bar `dc_standdown_test.lua` (through the hooks of the real `main.lua`); battery `tools/test/mutate_dc_standdown.py`.
+- [~] Not proved: in game with Precision Farming installed.

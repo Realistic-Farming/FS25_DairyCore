@@ -133,3 +133,9 @@
 - [x] T8 with it: `_monotonicDay` reads `currentMonotonicDay` (the engine rescales `currentDay` when days per month changes), so milk age does not jump.
 - [ ] Not in this change: the milk read (T1), settings save (T5). Known limit: if Time Guard is removed and later reinstalled, the months or days the fallback settled may be settled again by Time Guard's saved cursor (suspected, not tested).
 
+## 2026-12-12: stand-down gates on update and save (DC-T3)
+
+- [x] `DairyCoreManager:update` returns when `self.disabled`; `:save` writes the held own file back (`_holdOwnFile`, `_saveHeldOwnFile`), never the mod's own state. Bar `dc_standdown_test.lua`; battery `tools/test/mutate_dc_standdown.py`.
+- [x] In game (single player, no StateLedger): file byte-identical after a Precision Farming save (development: emptied).
+- [~] Owed: with StateLedger installed, multiplayer, and a real barn in the file (the test save had none).
+- [x] `onMissionLoaded` clears `disabled` first, so a Precision Farming mission does not leave the next mission in the same process stood down.
