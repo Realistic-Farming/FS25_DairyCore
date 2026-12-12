@@ -90,6 +90,8 @@ function DairyCoreManager:onMissionLoaded()
     self._discoveryRetries = 0
     self._discoveryTimer = 0
     self._discoveryPending = true
+    -- The manager outlives a mission: a stand-down belongs to this load only.
+    self.disabled = false
     -- Zero Precision Farming compatibility: stand down fully if PF is present.
     if g_modIsLoaded ~= nil and g_modIsLoaded["FS25_precisionFarming"] then
         self.disabled = true
@@ -143,6 +145,8 @@ function DairyCoreManager:onMissionDelete()
 end
 
 function DairyCoreManager:update(dt)
+    -- Precision Farming stand-down: a disabled mod binds, subscribes and routes nothing.
+    if self.disabled then return end
     if not self.bedrockBound then self:_bindBedrock() end
     if not self.clockBound then self:_subscribeClock() end
     self:_retryDiscovery(dt)
@@ -185,6 +189,9 @@ function DairyCoreManager:_retryDiscovery(dt)
 end
 
 function DairyCoreManager:save()
+    -- A stood-down mod never loaded its file, so its state is empty: writing it would
+    -- replace the real file with an empty one.
+    if self.disabled then return end
     if self:_getLedger() ~= nil then return end
     if g_currentMission == nil or not g_currentMission:getIsServer() then return end
     self:_saveOwnFile()

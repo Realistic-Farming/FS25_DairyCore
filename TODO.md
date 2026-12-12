@@ -125,3 +125,9 @@
 - [x] Soil's manager read from the mission at both sites; the harvest bus called with a dot, so both listeners register.
 - [~] In game (owed): TESTING row 505.
 - [ ] Feed-field designation opener: MAINTENANCE row 261, LATER until Wizard's call.
+
+## 2026-12-12: stand-down gates on update and save (DC-T3)
+
+- [x] `DairyCoreManager:update` and `:save` return when `self.disabled`. Bar `dc_standdown_test.lua`; battery `tools/test/mutate_dc_standdown.py`.
+- [~] In game (owed): run a save with Precision Farming, remove it, load: the barns and rota are still there.
+- [x] `onMissionLoaded` clears `disabled` first, so a Precision Farming mission does not leave the next mission in the same process stood down.
