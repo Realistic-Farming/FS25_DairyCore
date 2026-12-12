@@ -10,7 +10,11 @@
 --
 --!load: src/Logger.lua, src/DairyConstants.lua, src/FeedProvenance.lua, src/DairyCoreManager.lua, src/DairyCollectionRefusal.lua, src/network/DairyCollectionStatusEvents.lua, src/DairyCollectionRoute.lua
 
+-- The sale logic is under test here, so the barn milk is sellable (the shipped default is false).
+DairyConstants.SALE.BARN_MILK_SELLABLE = true
+
 local MILK = DairyConstants.CONTRACTS.MILK_FILLTYPE
+local MILK_INDEX = 1   -- the engine keys Storage.fillLevels by the numeric fill type index
 local SRC   = DairyConstants.COLLECTION.SOURCES
 
 local function asServer(flag) g_currentMission._isServer = flag end
@@ -35,25 +39,27 @@ g_fillTypeManager = {
 g_server = {}
 g_modIsLoaded = {}
 
--- A dairy barn placeable with a Storage-like unloading station. The removal path
+-- A dairy barn placeable shaped like the engine: the milk is in spec_husbandry.storage, a
+-- Storage keyed by the numeric fill type index (Storage.lua:83); the unloading station is
+-- a route with no fillLevels (UnloadingStation.lua). The removal path
 -- mimics the real one: it fires the storage listeners (via setFillLevel semantics)
 -- so the passive detector's suppression is exercised for real.
 local function makePlaceable(level)
   local storage = {
-    fillLevels = { [MILK] = level },
+    fillLevels = { [MILK_INDEX] = level },
     listeners = {},
     addFillLevelChangedListeners = function(_, fn) storage.listeners[#storage.listeners + 1] = fn end,
     removeFillLevelChangedListeners = function() end,
   }
   local placeable = {
-    spec_husbandry = { unloadingStation = storage },
+    spec_husbandry = { storage = storage, unloadingStation = {} },
     removeHusbandryFillLevel = function(_, farmId, delta, ft)
-      local cur = storage.fillLevels[MILK] or 0
+      local cur = storage.fillLevels[MILK_INDEX] or 0
       local removed = math.min(delta, cur)
       local new = cur - removed
       if new ~= cur then
-        storage.fillLevels[MILK] = new
-        for _, fn in ipairs(storage.listeners) do fn(MILK, new - cur) end
+        storage.fillLevels[MILK_INDEX] = new
+        for _, fn in ipairs(storage.listeners) do fn(MILK_INDEX, new - cur) end
       end
       return delta - removed   -- remaining (unfulfilled)
     end,
@@ -95,7 +101,7 @@ m:_observeBarnLevels(barn, 2412, 100)
 T.eq("first observe seeds, no collection recorded", barn.lastCollectionDay, nil)
 
 -- A drop IS a collection, sized by the difference.
-p.spec_husbandry.unloadingStation.fillLevels[MILK] = 300
+p.spec_husbandry.storage.fillLevels[MILK_INDEX] = 300
 m:_observeBarnLevels(barn, 2412, 100)
 T.eq("a level drop records a collection day", barn.lastCollectionDay, 100)
 T.eq("the collection litres are the difference", barn.lastCollectionLitres[MILK], 200)
@@ -103,7 +109,7 @@ T.eq("the passive source is hauled", barn.lastCollectionSource, SRC.hauled)
 T.eq("the collection hour is stamped", barn.lastCollectionHours, 2412)
 
 -- A rise is production; no second collection is recorded.
-p.spec_husbandry.unloadingStation.fillLevels[MILK] = 400
+p.spec_husbandry.storage.fillLevels[MILK_INDEX] = 400
 m:_observeBarnLevels(barn, 2412, 100)
 T.eq("a level rise is production, not a collection", barn.lastCollectionDay, 100)
 T.eq("the litres are not overwritten by production", barn.lastCollectionLitres[MILK], 200)
@@ -113,7 +119,7 @@ local m2 = newManager()
 local p2 = makePlaceable(0)
 local b2 = m2:_getOrCreateBarn("b2", 1, p2)
 m2:_observeBarnLevels(b2, 2412, 100)
-p2.spec_husbandry.unloadingStation.fillLevels[MILK] = 0
+p2.spec_husbandry.storage.fillLevels[MILK_INDEX] = 0
 m2:_observeBarnLevels(b2, 2412, 100)
 T.eq("a buffalo barn (no MILK) records no MILK collection", b2.lastCollectionDay, nil)
 
@@ -193,7 +199,7 @@ T.eq("money is credited (100 L at 1.0 less 0.011/L fee)", g_currentMission.money
 T.eq("the credit is MoneyType.OTHER", g_currentMission.money[1].mtype, MoneyType.OTHER)
 T.eq("the credit goes to the barn's farm", g_currentMission.money[1].farmId, 1)
 T.eq("the collection is recorded with source office", b5.lastCollectionSource, SRC.office)
-T.eq("the milk actually left", p5.spec_husbandry.unloadingStation.fillLevels[MILK], 900)
+T.eq("the milk actually left", p5.spec_husbandry.storage.fillLevels[MILK_INDEX], 900)
 
 -- BAR: changing the named setting changes the outcome without touching the mechanism.
 -- 30 per 1000 L is chosen rather than converted: 20 would give 98 and collide with
@@ -356,8 +362,8 @@ setRoster({ lifecycle = "available", levelName = "experienced" })
 m17:assignCollectionWorker("b17", "w1")
 b17.nextCollectionDue = 1   -- window already arrived
 m17:onCollectionHourTick({ monotonicDay = 100 })
-T.eq("an assigned worker runs the rota sale", p17.spec_husbandry.unloadingStation.fillLevels[MILK], 0)
-T.ok("the rota actually removed milk", p17.spec_husbandry.unloadingStation.fillLevels[MILK] < 400)
+T.eq("an assigned worker runs the rota sale", p17.spec_husbandry.storage.fillLevels[MILK_INDEX], 0)
+T.ok("the rota actually removed milk", p17.spec_husbandry.storage.fillLevels[MILK_INDEX] < 400)
 T.eq("the rota collection is recorded with source rota", b17.lastCollectionSource, SRC.rota)
 T.eq("and the rota resets the freshness clock", b17.lastCollectionDay, 100)
 
@@ -570,7 +576,7 @@ do
   T.eq("an equal fee and price refuses", removedF, nil)
   T.eq("the refusal names fee_exceeds_price", statusF, "fee_exceeds_price")
   T.eq("the tank is untouched", tank.fillLevel, 500)
-  T.eq("the barn is untouched", pF.spec_husbandry.unloadingStation.fillLevels[MILK], 1000)
+  T.eq("the barn is untouched", pF.spec_husbandry.storage.fillLevels[MILK_INDEX], 1000)
   T.eq("no money changed hands", #g_currentMission.money, 0)
   -- Bob's ordering hazard, BOTH halves. Return inside the suppressed window and a
   -- later REAL milk drop goes unnoticed; return after the bookkeeping and a refused
@@ -629,7 +635,7 @@ do
   mH:onCollectionHourTick({ monotonicDay = 100 })
 
   T.eq("a refused rota leaves the tank alone", tankH.fillLevel, 300)
-  T.eq("a refused rota leaves the barn alone", pH.spec_husbandry.unloadingStation.fillLevels[MILK], 1000)
+  T.eq("a refused rota leaves the barn alone", pH.spec_husbandry.storage.fillLevels[MILK_INDEX], 1000)
   T.eq("a refused rota pays nothing", #g_currentMission.money, 0)
   T.eq("a refused rota records no collection source", bH.lastCollectionSource, SRC.tanker)
   T.eq("a refused rota records no collection day", bH.lastCollectionDay, 42)

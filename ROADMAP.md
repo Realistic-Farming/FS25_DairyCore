@@ -159,3 +159,10 @@ cycle).
 - [x] Soil's manager is read from the mission (`g_currentMission.soilFertilityManager`) before the bare global, at both sites: the contract's organic credit (`_barnOrganicFraction`) and the harvest capture (`FeedProvenance:onHarvestCut`). Soil writes its global into its own mod environment, so the bare read was nil in a game.
 - [x] Soil's harvest bus is called with a dot, `bus.subscribe(name, fn)` and `bus.unsubscribe(name)`, the shape Soil publishes; the colon call registered nothing. Grain harvests now seed the feed provenance, with organic from Soil's certification; diseased harvested grain raises the farm's feed pool, and from the next day every barn on the farm carries a mycotoxin penalty; a diseased harvest of a designated feed field sets that barn's penalty at once.
 - The in-game check is TESTING row 505. Feed-field designation has no in-game opener since 2026-09-06 (MAINTENANCE row 261, LATER until Wizard's call).
+
+## 2026-12-12: the barn milk read comes from the husbandry Storage (audit finding DairyCore T1)
+
+- [x] `_milkStorageOf` returns the husbandry's own Storage (`spec_husbandry.storage`) and `_milkLevel` reads it at the numeric fill type index. It read the unloading station and indexed it with the name "MILK": a station has no `fillLevels` table, so the passive collection detector, the rota and office sale and `totalMilkAvailable` read zero milk in a game, and the fill level listener never attached.
+- The office sale and the rota still find no barn milk to sell (`DairyConstants.SALE.BARN_MILK_SELLABLE = false`) until the open sale design questions are answered; the read, the haul detector, the listener (server only) and `totalMilkAvailable` work.
+- The new bar is `DC-T1-milk_storage_index_test.lua` with an engine shaped barn; the milk round and refusal bars now use the same shape.
+- [~] In game (owed): see the PR.

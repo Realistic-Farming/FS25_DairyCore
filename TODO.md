@@ -125,3 +125,8 @@
 - [x] Soil's manager read from the mission at both sites; the harvest bus called with a dot, so both listeners register.
 - [~] In game (owed): TESTING row 505.
 - [ ] Feed-field designation opener: MAINTENANCE row 261, LATER until Wizard's call.
+
+## 2026-12-12: barn milk read (audit finding DairyCore T1)
+
+- [x] The barn milk is read from the husbandry Storage at the numeric fill type index, not from the unloading station by name.
+- [~] In game (owed): see the PR.
