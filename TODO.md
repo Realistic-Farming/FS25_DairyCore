@@ -130,6 +130,21 @@
 
 - [x] The barn milk is read from the husbandry Storage at the numeric fill type index, not from the unloading station by name.
 - [~] In game (owed): see the PR.
+
+## 2026-12-10: a clock without Time Guard (DairyCore T2)
+
+- [x] `_subscribeClock` falls back to `g_messageCenter` DAY_CHANGED and HOUR_CHANGED (`_subscribeClockFallback`); contracts settle from the day message, one settle per day crossed; hand-over to Time Guard registers the open contracts' accruals. Bar `dc_clock_fallback_test.lua`; battery `tools/test/mutate_dc_clock.py`.
+- [~] In game (owed): TESTING row.
+- [x] T8 with it: `_monotonicDay` reads `currentMonotonicDay` (the engine rescales `currentDay` when days per month changes), so milk age does not jump.
+- [ ] Not in this change: the milk read (T1), settings save (T5). Known limit: if Time Guard is removed and later reinstalled, the months or days the fallback settled may be settled again by Time Guard's saved cursor (suspected, not tested).
+
+
+## 2026-12-11: admin settings in the own save (D1)
+
+- [x] `_serializeSettings` / `_applySettings`; ledger module `DairyCore_Settings`; `<settings>` in the own file. Bar `dc_own_file_test.lua`; battery `tools/test/mutate_dc_own_file.py`.
+- [~] In game (owed): set Milk Sale Fee to a non-default value, save, reload, with and without StateLedger.
+- [ ] Gap: a client does not receive the settings (the hub never calls `onChange` for a selfPersisted module there).
+- [ ] Not changed (D3): `registerMilkTank` has no caller in the repo, so the milk tank registry is empty and nothing is lost today; when it is wired, the own file must carry it. Breed shares are not read back from the own file on purpose (`_readMilkBreedOwnFile`, DC-27); reading them back reverses that design choice and needs the maintainers.
 ## 2026-12-12: stand-down gates on update and save (DC-T3)
 
 - [x] `DairyCoreManager:update` returns when `self.disabled`; `:save` writes the held own file back (`_holdOwnFile`, `_saveHeldOwnFile`), never the mod's own state. Bar `dc_standdown_test.lua`; battery `tools/test/mutate_dc_standdown.py`.
