@@ -160,11 +160,17 @@ cycle).
 - [x] Soil's harvest bus is called with a dot, `bus.subscribe(name, fn)` and `bus.unsubscribe(name)`, the shape Soil publishes; the colon call registered nothing. Grain harvests now seed the feed provenance, with organic from Soil's certification; diseased harvested grain raises the farm's feed pool, and from the next day every barn on the farm carries a mycotoxin penalty; a diseased harvest of a designated feed field sets that barn's penalty at once.
 - The in-game check is TESTING row 505. Feed-field designation has no in-game opener since 2026-09-06 (MAINTENANCE row 261, LATER until Wizard's call).
 
+## 2026-12-12: the barn milk read comes from the husbandry Storage (audit finding DairyCore T1)
+
+- [x] `_milkStorageOf` returns the husbandry's own Storage (`spec_husbandry.storage`) and `_milkLevel` reads it at the numeric fill type index. It read the unloading station and indexed it with the name "MILK": a station has no `fillLevels` table, so the passive collection detector, the rota and office sale and `totalMilkAvailable` read zero milk in a game, and the fill level listener never attached.
+- The office sale and the rota still find no barn milk to sell (`DairyConstants.SALE.BARN_MILK_SELLABLE = false`) until the open sale design questions are answered; the read, the haul detector, the listener (server only) and `totalMilkAvailable` work.
+- The new bar is `DC-T1-milk_storage_index_test.lua` with an engine shaped barn; the milk round and refusal bars now use the same shape.
+- [~] In game (owed): see the PR.
+
 ## 2026-12-10: a clock without Time Guard (Time Guard #11, DairyCore T2)
 
 - [x] With no Time Guard the daily herd update, hourly spoilage and collection round, and contract settlement run from the game's own DAY_CHANGED and HOUR_CHANGED messages (the ones Time Guard relays). A Time Guard that arrives later takes over. `dairyStatus` shows `clock=timeguard|calendar`.
 - [ ] Waits on the maintainers: whether Time Guard stays a soft dependency (recommended), contract term days against days per month, and the DairyCore rates per calendar unit (proposal on the repo).
-
 ## 2026-12-12: a stood-down DairyCore does nothing and never writes (persistence audit, DC-T3)
 
 - [x] With Precision Farming loaded, `update` returns at once and `save` writes none of the mod's state; it writes back the file it held at load, unchanged, because a save drops a file its mod leaves unwritten (seen in game). Before, every frame still bound StateLedger, NetworkSync, Settings Hub and Time Guard, and a save with no StateLedger wrote an empty `FS25_DairyCore.xml` over the real one (barns, rota, provenance, contracts lost) for a player who ran Precision Farming for a session and then removed it.

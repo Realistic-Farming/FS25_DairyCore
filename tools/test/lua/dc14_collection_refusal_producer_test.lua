@@ -32,6 +32,9 @@
 --
 --!load: src/Logger.lua, src/DairyConstants.lua, src/FeedProvenance.lua, src/MilkTank.lua, src/DairyCoreManager.lua, src/DairyCollectionRefusal.lua, src/network/DairyCollectionStatusEvents.lua, src/DairyCollectionRoute.lua
 
+-- The sale logic is under test here, so the barn milk is sellable (the shipped default is false).
+DairyConstants.SALE.BARN_MILK_SELLABLE = true
+
 local MILK_NAME = DairyConstants.CONTRACTS.MILK_FILLTYPE
 local MILK_INDEX = 1
 local R = DairyConstants.COLLECTION_REFUSAL
@@ -89,9 +92,8 @@ local function newMission()
 end
 
 --- A dairy barn placeable. Its native husbandry Storage (PlaceableHusbandry.lua:89)
---- is keyed by the numeric fill-type index (Storage.lua:275-283); the unloading
---- station the existing DC-9/DC-21 paths read is keyed by the fill-type name, as
---- those paths expect. The removal path keeps the two in step.
+--- is keyed by the numeric fill-type index (Storage.lua:275-283). The unloading
+--- station is a route over it with no fillLevels table of its own (UnloadingStation.lua).
 local function makeBarn(id, owner, litres, opts)
   opts = opts or {}
   local storage = { fillTypes = { [MILK_INDEX] = true }, fillLevels = { [MILK_INDEX] = litres }, listeners = {} }
@@ -99,9 +101,8 @@ local function makeBarn(id, owner, litres, opts)
   function storage:getFillLevel(ft) return self.fillLevels[ft] or 0 end
   function storage:addFillLevelChangedListeners(fn) self.listeners[#self.listeners + 1] = fn end
   function storage:removeFillLevelChangedListeners() end
-  local station = { fillLevels = { [MILK_NAME] = opts.stationLitres or litres }, listeners = {} }
-  function station:addFillLevelChangedListeners(fn) self.listeners[#self.listeners + 1] = fn end
-  function station:removeFillLevelChangedListeners() end
+  local station = {}
+  function station:getFillLevel(ft, farmId) return 0 end
   local p = {
     spec_husbandryMilk = {},
     spec_husbandry = { storage = storage, unloadingStation = station },
@@ -116,7 +117,6 @@ local function makeBarn(id, owner, litres, opts)
     -- opts.removeCap: a husbandry that honours only part of a removal per call.
     local removed = math.min(delta, cur, opts.removeCap or math.huge)
     storage.fillLevels[MILK_INDEX] = cur - removed
-    station.fillLevels[MILK_NAME] = cur - removed
     return delta - removed
   end
   p._storage, p._station = storage, station
@@ -235,12 +235,14 @@ group("N", function()
     tostring(barn2._storage.fillLevels[MILK_INDEX]) .. "/" .. tostring(#m2.money), "400/1")
   T.eq("N4b an ordinary sale that left milk behind is no report", describe(rowOf(view(mgr2), "b2")), "NONE_RECORDED/0/nil/2454/nil")
 
-  -- A round whose sale finds no milk to sell (the station reads empty while the
-  -- native Storage holds milk) records no collection, and still clears: any
+  -- A round whose sale finds no milk to sell (the Storage emptied between the refusal
+  -- and the next round) records no collection, and still clears: any
   -- ordinary result does, not only one that went through markCollected.
-  local barn3 = makeBarn("b3", 1, 500, { stationLitres = 0 })
+  local barn3 = makeBarn("b3", 1, 500)
   local m3, mgr3 = boot({ barn3 }, 0.05, 50)
   dueRound(m3, mgr3, "b3")
+  barn3._storage.fillLevels[MILK_INDEX] = 0
+  mgr3.barns.b3.lastKnownMilkLevel[MILK_NAME] = 0
   T.eq("N5 the refusal is recorded from the native Storage", rowOf(view(mgr3), "b3").state, R.ROW_STATES.FEE_EXCEEDS_PRICE)
   setPrice(1.0)
   hourTick(m3, 1)
@@ -257,9 +259,7 @@ group("Z", function()
   local m, mgr = boot({ barn }, 0.05, 50)
   dueRound(m, mgr, "b1")
   T.eq("Z1 a fee refusal with trusted zero milk is no report", describe(rowOf(view(mgr), "b1")), "NONE_RECORDED/0/nil/2454/nil")
-  -- An older explanation, then a round that finds the native Storage empty while
-  -- the station the passive detector reads is unchanged (so the clear is the
-  -- presence read's, not markCollected's).
+  -- An older explanation, then a round that finds the native Storage empty.
   barn._storage.fillLevels[MILK_INDEX] = 500
   hourTick(m, 1)
   T.eq("Z2 milk in the barn: the explanation is recorded", rowOf(view(mgr), "b1").state, R.ROW_STATES.FEE_EXCEEDS_PRICE)
@@ -385,7 +385,7 @@ group("U", function()
   -- a price and no due yet, and the sale re-seeds at the post-sale level, :1146) and
   -- its milk gone. Those are the proof the loop went on past the raise.
   T.eq("U7b the tick still reached the second barn: due set, detector seeded, its own sale made",
-    tostring(mgr.barns.b2.nextCollectionDue ~= nil) .. "/" .. tostring(mgr.barns.b2.lastKnownMilkLevel[MILK_NAME]) .. "/" .. tostring(barn2._station.fillLevels[MILK_NAME]), "true/0/0")
+    tostring(mgr.barns.b2.nextCollectionDue ~= nil) .. "/" .. tostring(mgr.barns.b2.lastKnownMilkLevel[MILK_NAME]) .. "/" .. tostring(barn2._storage.fillLevels[MILK_INDEX]), "true/0/0")
   m.networkSync = nil
 end)
 
@@ -552,12 +552,10 @@ group("M", function()
 
   -- A tanker haul noticed by the passive detector clears too.
   barn._storage.fillLevels[MILK_INDEX] = 400
-  barn._station.fillLevels[MILK_NAME] = 400
   setPrice(0.05)
   hourTick(m, 1)
   T.eq("M6 refused with the fresh milk", rowOf(view(mgr), "b1").state, R.ROW_STATES.FEE_EXCEEDS_PRICE)
   barn._storage.fillLevels[MILK_INDEX] = 0
-  barn._station.fillLevels[MILK_NAME] = 0
   hourTick(m, 0)
   T.eq("M7 a haul detected from the level clears the explanation", describe(rowOf(view(mgr), "b1")), "NONE_RECORDED/0/nil/2502/nil")
   T.eq("M7b [world] the haul was recorded as a collection", mgr.barns.b1.lastCollectionSource, SRC.hauled)
