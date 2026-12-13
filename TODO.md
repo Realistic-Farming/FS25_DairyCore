@@ -126,6 +126,11 @@
 - [~] In game (owed): TESTING row 505.
 - [ ] Feed-field designation opener: MAINTENANCE row 261, LATER until Wizard's call.
 
+## 2026-12-12: barn milk read (audit finding DairyCore T1)
+
+- [x] The barn milk is read from the husbandry Storage at the numeric fill type index, not from the unloading station by name.
+- [~] In game (owed): see the PR.
+
 ## 2026-12-10: a clock without Time Guard (DairyCore T2)
 
 - [x] `_subscribeClock` falls back to `g_messageCenter` DAY_CHANGED and HOUR_CHANGED (`_subscribeClockFallback`); contracts settle from the day message, one settle per day crossed; hand-over to Time Guard registers the open contracts' accruals. Bar `dc_clock_fallback_test.lua`; battery `tools/test/mutate_dc_clock.py`.

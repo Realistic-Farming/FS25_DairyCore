@@ -169,6 +169,11 @@ DairyConstants.SALE = {
     FEE_MAX_PER_1000L = 50,
     FEE_DIVISOR       = 1000,
     INCOME_LABEL      = "Milk Sale (Administrative)",
+    -- The office sale and the rota sell the milk in the barn only when this is true. It is
+    -- false until the open sale design questions are answered (the sale works from
+    -- anywhere, the rota has no wage, the tier does not change the price). The barn
+    -- milk is read either way: detection, the listener and the totals work.
+    BARN_MILK_SELLABLE = false,
 }
 
 -- Dairy contracts. termDays are in-game DAYS (Time Guard clock; no "week").
