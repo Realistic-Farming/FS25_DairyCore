@@ -54,6 +54,8 @@ function DairyCoreManager.new()
     self.disabled     = false   -- true when Precision Farming is present
     self.bedrockBound = false
     self.clockBound   = false
+    self.clockFallbackBound = false   -- subscribed to the game's own calendar messages
+    self.clockSource  = "none"       -- none | timeguard | calendar
     self.actionsBound = false
     self.settings = {
         enabled                 = true,
@@ -143,6 +145,8 @@ function DairyCoreManager:onMissionDelete()
         pcall(function() g_messageCenter:unsubscribeAll(self) end)
     end
     self:_unbindHarvestBus()
+    self:_unsubscribeClockFallback()
+    self.clockSource = "none"
     self.bedrockBound = false
     self.clockBound   = false
 end
@@ -1075,7 +1079,9 @@ function DairyCoreManager:_monotonicDay()
     local day = 0
     pcall(function()
         local env = g_currentMission and g_currentMission.environment
-        day = env and env.currentDay or 0
+        -- The monotonic day, never currentDay: the engine rescales currentDay when the
+        -- days-per-month setting changes at a season change, which would jump milk age.
+        day = env and (env.currentMonotonicDay or env.currentDay) or 0
     end)
     return day
 end
@@ -1609,6 +1615,22 @@ function DairyCoreManager:_settleContractDay(contractId, sctx)
     if barn == nil then return end
 
     local n = sctx and sctx.boundariesCrossed or 1
+    -- Double-settle guard: a contract remembers the last day it was settled (saved with
+    -- it). Days the game calendar fallback already paid are never settled again, for
+    -- example when Time Guard is installed later and brings an older or fresh cursor.
+    if n <= 0 then return end
+    local today = self:_monotonicDay()
+    if today > 0 then                              -- 0 means the day is unreadable: no guard
+        local last = c.lastSettledDay
+        if last ~= nil then
+            if today < last then last = today - 1 end    -- a stale stamp (older save): one day
+            n = math.min(n, today - last)
+            if n <= 0 then return end
+            c.lastSettledDay = last + n                  -- only the days really settled
+        else
+            c.lastSettledDay = today
+        end
+    end
     for _ = 1, n do
         if c.settled then break end
         -- Estimate the day's delivery from the barn herd (gated placeholder rate).
@@ -1848,10 +1870,98 @@ end
 function DairyCoreManager:_subscribeClock()
     if self.clockBound then return end
     local tg = self:_getTimeGuard()
-    if tg == nil or tg.subscribeTick == nil then return end
-    tg:subscribeTick("day", "DairyCore_daily", function(ctx) self:onDayTick(ctx) end)
-    tg:subscribeTick("hour", "DairyCore_collection", function(ctx) self:onCollectionHourTick(ctx) end)
-    self.clockBound = true
+    if tg ~= nil and tg.subscribeTick ~= nil then
+        -- Time Guard is here (it may arrive after the fallback started): hand over.
+        -- The fallback is released only after both subscriptions took, so a failing
+        -- Time Guard leaves the calendar clock running.
+        local okSub = pcall(function()
+            tg:subscribeTick("day", "DairyCore_daily", function(ctx) self:onDayTick(ctx) end)
+            tg:subscribeTick("hour", "DairyCore_collection", function(ctx) self:onCollectionHourTick(ctx) end)
+        end)
+        if not okSub then
+            self:_subscribeClockFallback()
+            return
+        end
+        local handedOver = self:_unsubscribeClockFallback()
+        self.clockBound = true
+        self.clockSource = "timeguard"
+        if handedOver then self:_registerOpenContractAccruals() end
+        return
+    end
+    self:_subscribeClockFallback()
+end
+
+-- Without Time Guard the mod runs the SAME daily and hourly updates from the game's own
+-- calendar messages (the ones Time Guard itself relays), so a herd still ages, milk
+-- still spoils and a rota or contract still runs. Nothing runs on real milliseconds.
+-- It is retried every frame while Time Guard is absent, so a Time Guard that comes up
+-- later takes over (see _subscribeClock). Idempotent.
+function DairyCoreManager:_subscribeClockFallback()
+    if self.clockFallbackBound then return end
+    if g_messageCenter == nil or MessageType == nil
+       or MessageType.DAY_CHANGED == nil or MessageType.HOUR_CHANGED == nil then
+        return
+    end
+    g_messageCenter:subscribe(MessageType.DAY_CHANGED, self.onFallbackDay, self)
+    g_messageCenter:subscribe(MessageType.HOUR_CHANGED, self.onFallbackHour, self)
+    self.clockFallbackBound = true
+    self.clockSource = "calendar"
+    self._fallbackLastDay = nil
+    DCLogger.info("Time Guard not found: daily and hourly updates run from the game calendar")
+end
+
+--- Returns true when a fallback subscription was removed.
+function DairyCoreManager:_unsubscribeClockFallback()
+    if not self.clockFallbackBound then return false end
+    if g_messageCenter ~= nil and MessageType ~= nil then
+        pcall(function()
+            g_messageCenter:unsubscribe(MessageType.DAY_CHANGED, self)
+            g_messageCenter:unsubscribe(MessageType.HOUR_CHANGED, self)
+        end)
+    end
+    self.clockFallbackBound = false
+    self._fallbackLastDay = nil
+    self.clockSource = "none"
+    return true
+end
+
+--- The tick context Time Guard would give: the monotonic day (never the wrapping day).
+function DairyCoreManager:_fallbackContext(event)
+    local env = g_currentMission ~= nil and g_currentMission.environment or nil
+    local day = env ~= nil and (env.currentMonotonicDay or env.currentDay) or 0
+    return { monotonicDay = day, tickEvent = event }
+end
+
+function DairyCoreManager:onFallbackHour()
+    self:onCollectionHourTick(self:_fallbackContext("hour"))
+end
+
+function DairyCoreManager:onFallbackDay()
+    local ctx = self:_fallbackContext("day")
+    self:onDayTick(ctx)
+    if not self:_isServer() or self.disabled then return end
+    -- Contracts settle through a Time Guard accrual; with none, settle them here, one
+    -- settle per day crossed (a sleep that skips days still pays each of them).
+    local last = self._fallbackLastDay
+    self._fallbackLastDay = ctx.monotonicDay
+    local crossed = 1
+    if last ~= nil and ctx.monotonicDay > last then crossed = ctx.monotonicDay - last end
+    local ids = {}
+    for id, c in pairs(self.contracts) do
+        if not c.settled then ids[#ids + 1] = id end
+    end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        self:_settleContractDay(id, { boundariesCrossed = crossed })
+    end
+end
+
+--- After a hand-over to Time Guard: contracts made or loaded without it have no accrual.
+function DairyCoreManager:_registerOpenContractAccruals()
+    if not self:_isServer() then return end
+    for id, c in pairs(self.contracts) do
+        if not c.settled then self:_registerContractAccrual(id) end
+    end
 end
 
 -- Time Guard fires its ticks on ALL peers by deliberate design and says so in its
@@ -2094,7 +2204,8 @@ function DairyCoreManager:_serializeContracts()
             out[tostring(id)] = { barnId = c.barnId, farmId = c.farmId, type = c.type,
                 volumeTarget = c.volumeTarget, termDays = c.termDays, daysRemaining = c.daysRemaining,
                 premiumRate = c.premiumRate, qualityRequired = c.qualityRequired, delivered = c.delivered,
-                organicSum = c.organicSum, organicDays = c.organicDays }
+                organicSum = c.organicSum, organicDays = c.organicDays,
+                lastSettledDay = c.lastSettledDay }
         end
     end
     out._nextId = self.nextContractId
@@ -2111,7 +2222,8 @@ function DairyCoreManager:_deserializeContracts(data)
                 type = s.type, volumeTarget = s.volumeTarget, termDays = s.termDays,
                 daysRemaining = s.daysRemaining, premiumRate = s.premiumRate,
                 qualityRequired = s.qualityRequired, delivered = s.delivered or 0, settled = false,
-                organicSum = s.organicSum, organicDays = s.organicDays }
+                organicSum = s.organicSum, organicDays = s.organicDays,
+                lastSettledDay = s.lastSettledDay }
             self:_registerContractAccrual(id)
         end
     end
@@ -2357,6 +2469,8 @@ function DairyCoreManager:_saveOwnFile()
             xml:setFloat(key .. "#delivered", c.delivered or 0)
             xml:setFloat(key .. "#organicSum", c.organicSum or 0)
             xml:setInt(key .. "#organicDays", math.floor(c.organicDays or 0))
+            xml:setInt(key .. "#lastSettledDay",
+                c.lastSettledDay ~= nil and math.floor(c.lastSettledDay) or OWN_FILE_NONE_NUMBER)
             j = j + 1
         end
     end
@@ -2472,6 +2586,10 @@ function DairyCoreManager:_loadOwnFile()
             settled         = false,
             organicSum      = xml:getFloat(key .. "#organicSum", 0),
             organicDays     = xml:getInt(key .. "#organicDays", 0),
+            lastSettledDay  = (function()
+                local d = xml:getInt(key .. "#lastSettledDay", OWN_FILE_NONE_NUMBER)
+                return d >= 0 and d or nil
+            end)(),
         }
 
         -- Same obligation the ledger path carries: a reloaded contract has to go back
@@ -2846,6 +2964,9 @@ function DairyCoreManager:consoleCommandStatus()
         RLBridge.active and "Ritter" or "Standard", self:_countBarns(),
         (function() local n=0 for _ in pairs(self.contracts) do n=n+1 end return n end)(),
         tostring(self.bedrockBound)))
+    -- Theme 1: say where the clock comes from (timeguard | calendar | none).
+    table.insert(lines, string.format("  clock=%s%s", tostring(self.clockSource or "none"),
+        self.clockSource == "calendar" and " (no Time Guard: game calendar messages)" or ""))
     for barnId, b in pairs(self.barns) do
         local eff = self:getEffectiveQualityTier(b)
         local milkFill = DairyConstants.CONTRACTS.MILK_FILLTYPE
