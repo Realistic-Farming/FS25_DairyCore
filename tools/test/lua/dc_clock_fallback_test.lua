@@ -258,3 +258,151 @@ env.currentDay = 100
 local hoursBefore = m9:_nowHours()
 env.currentDay = 7                               -- the rescaled day count after a month length change
 T.eq("H1 milk age hours do not jump when the engine rescales currentDay", m9:_nowHours(), hoursBefore)
+
+-- ══════════════════════════════════════════════════════════
+-- I: no double settle. The fallback paid days; a Time Guard installed later must not
+-- settle them again. The last settled day is saved with the contracts.
+-- ══════════════════════════════════════════════════════════
+local savedXMLFile = XMLFile
+local DISK = {}
+local XF = {}
+XF.__index = XF
+XMLFile = {}
+function XMLFile.create(_, path, _) return setmetatable({ path = path, data = {} }, XF) end
+function XMLFile.loadIfExists(_, path, _)
+  if DISK[path] == nil then return nil end
+  local copy = {}
+  for k, v in pairs(DISK[path]) do copy[k] = v end
+  return setmetatable({ path = path, data = copy }, XF)
+end
+function XF:setString(k, v) self.data[k] = tostring(v) end
+function XF:setInt(k, v)    self.data[k] = math.floor(v) end
+function XF:setFloat(k, v)  self.data[k] = v + 0.0 end
+function XF:getString(k, d) local v = self.data[k]; if v == nil then return d end return tostring(v) end
+function XF:getInt(k, d)    local v = self.data[k]; if v == nil then return d end return math.floor(tonumber(v)) end
+function XF:getFloat(k, d)  local v = self.data[k]; if v == nil then return d end return tonumber(v) end
+function XF:save()
+  local snap = {}
+  for k, v in pairs(self.data) do snap[k] = v end
+  DISK[self.path] = snap
+end
+function XF:delete() end
+function XF:iterate(base, fn)
+  local i = 0
+  while true do
+    local prefix = string.format("%s(%d)#", base, i)
+    local found = false
+    for k in pairs(self.data) do
+      if k:sub(1, #prefix) == prefix then found = true break end
+    end
+    if not found then break end
+    fn(i + 1, string.format("%s(%d)", base, i))
+    i = i + 1
+  end
+end
+
+g_timeGuard = nil
+setDay(200)
+local mi = newManager()
+newBarn(mi)
+addContract(mi, 21, 50)
+mi:update(16)
+T.eq("I0 [reached: the fallback clock is bound]", mi.clockSource, "calendar")
+publishDay()                                   -- day 200 is the first message
+setDay(205)
+publishDay()                                   -- five days crossed
+T.eq("I1 the fallback settled the days it crossed", mi.contracts[21].daysRemaining, 44)
+T.eq("I2 the contract remembers the day it was last settled", mi.contracts[21].lastSettledDay, 205)
+mi:_saveOwnFile()
+
+-- a later session: Time Guard installed. Its accrual cursor is old (it counts 30 days).
+local accr = {}
+g_timeGuard = {
+  subscribeTick = function() end,
+  registerAccrual = function(_, id, spec) accr[id] = spec end,
+}
+local mj = newManager()
+newBarn(mj)
+mj:_loadOwnFile()
+T.eq("I3 the last settled day survives the save", mj.contracts[21].lastSettledDay, 205)
+T.ok("I4 [reached: the reloaded contract is on the Time Guard accrual]", accr["DairyCore_contract_21"] ~= nil)
+local d0 = mj.contracts[21].daysRemaining
+accr["DairyCore_contract_21"].onSettle({ boundariesCrossed = 30 })
+T.eq("I5 Time Guard cannot settle days the fallback already paid", mj.contracts[21].daysRemaining, d0)
+setDay(206)
+accr["DairyCore_contract_21"].onSettle({ boundariesCrossed = 30 })
+T.eq("I6 the one new day settles once, however many boundaries Time Guard claims", mj.contracts[21].daysRemaining, d0 - 1)
+accr["DairyCore_contract_21"].onSettle({ boundariesCrossed = 1 })
+T.eq("I7 a repeat on the same day settles nothing", mj.contracts[21].daysRemaining, d0 - 1)
+setDay(207)
+accr["DairyCore_contract_21"].onSettle({ boundariesCrossed = 1 })
+T.eq("I8 the next day settles normally", mj.contracts[21].daysRemaining, d0 - 2)
+
+-- StateLedger path carries the same field
+local mk = newManager()
+newBarn(mk)
+addContract(mk, 30, 10)
+mk.contracts[30].lastSettledDay = 150
+local mk2 = newManager()
+newBarn(mk2)
+mk2:_deserializeContracts(mk:_serializeContracts())
+T.eq("I9 the ledger record carries the last settled day", mk2.contracts[30].lastSettledDay, 150)
+
+-- an old save (no field) settles as before: nothing to clamp against
+local ml = newManager()
+newBarn(ml)
+addContract(ml, 40, 10)
+ml:_settleContractDay(40, { boundariesCrossed = 3 })
+T.eq("I10 a contract with no recorded day settles every crossed boundary", ml.contracts[40].daysRemaining, 7)
+-- days per month changed: the engine rescales currentDay; the settled-day guard reads the monotonic day
+g_timeGuard = { subscribeTick = function() end, registerAccrual = function(_, id, spec) accr[id] = spec end }
+local mn = newManager()
+newBarn(mn)
+addContract(mn, 50, 10)
+mn.contracts[50].lastSettledDay = 205
+env.currentMonotonicDay = 207
+env.currentDay = 7
+mn:_settleContractDay(50, { boundariesCrossed = 1 })
+T.eq("I11 a rescaled currentDay does not block or inflate a settle", mn.contracts[50].daysRemaining, 9)
+g_timeGuard = nil
+
+-- review rows: a settle that pays fewer days than the gap moves the stamp only by what it paid
+g_timeGuard = nil
+setDay(300)
+local mp = newManager()
+newBarn(mp)
+addContract(mp, 60, 20)
+mp.contracts[60].lastSettledDay = 297
+mp:_settleContractDay(60, { boundariesCrossed = 1 })
+T.eq("I12 a settle of one day pays one day", mp.contracts[60].daysRemaining, 19)
+T.eq("I13 and the stamp moves by one, not to today", mp.contracts[60].lastSettledDay, 298)
+mp:_settleContractDay(60, { boundariesCrossed = 5 })
+T.eq("I14 the next settle still pays the days the first one left (to today only)", mp.contracts[60].daysRemaining, 17)
+T.eq("I15 the stamp stops at today", mp.contracts[60].lastSettledDay, 300)
+local ms = newManager()
+newBarn(ms)
+addContract(ms, 61, 20)
+ms.contracts[61].lastSettledDay = 250
+setDay(300)
+env.currentMonotonicDay = nil
+env.currentDay = 7                              -- unreadable monotonic day and a rescaled day: stamp is stale
+ms:_settleContractDay(61, { boundariesCrossed = 1 })
+T.eq("I16 a stamp ahead of the clock does not freeze the contract", ms.contracts[61].daysRemaining, 19)
+ms:_settleContractDay(61, { boundariesCrossed = 0 })
+T.eq("I17 zero boundaries settle nothing and move no stamp", ms.contracts[61].lastSettledDay, 7)
+setDay(300)
+addContract(ms, 63, 5)
+ms:_settleContractDay(63, { boundariesCrossed = 0 })
+T.eq("I17b zero boundaries on a contract with no stamp leave it unstamped", ms.contracts[63].lastSettledDay, nil)
+-- an own file from before the field existed has no attribute
+local mq = newManager()
+newBarn(mq)
+addContract(mq, 62, 20)
+mq:_saveOwnFile()
+local path = mq:_savePath()
+DISK[path]["dairyCore.contract(0)#lastSettledDay"] = nil
+local mr = newManager()
+newBarn(mr)
+mr:_loadOwnFile()
+T.eq("I18 an old own file without the day loads with no stamp", mr.contracts[62].lastSettledDay, nil)
+XMLFile = savedXMLFile
