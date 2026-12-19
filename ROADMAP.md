@@ -170,6 +170,8 @@ cycle).
 ## 2026-12-10: a clock without Time Guard (Time Guard #11, DairyCore T2)
 
 - [x] With no Time Guard the daily herd update, hourly spoilage and collection round, and contract settlement run from the game's own DAY_CHANGED and HOUR_CHANGED messages (the ones Time Guard relays). A Time Guard that arrives later takes over. `dairyStatus` shows `clock=timeguard|calendar`.
+- [x] Decided on #83 (2026-12-15): Time Guard stays a soft dependency, and a contract remembers its last settled day so a later-installed Time Guard cannot settle days the fallback paid.
+- [ ] Later, separate change: contract term days scale by days per month over 15, and the DairyCore rates per calendar unit.
 - [ ] Waits on the maintainers: whether Time Guard stays a soft dependency (recommended), contract term days against days per month, and the DairyCore rates per calendar unit (proposal on the repo).
 
 

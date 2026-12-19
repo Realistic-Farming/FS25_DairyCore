@@ -1628,6 +1628,22 @@ function DairyCoreManager:_settleContractDay(contractId, sctx)
     if barn == nil then return end
 
     local n = sctx and sctx.boundariesCrossed or 1
+    -- Double-settle guard: a contract remembers the last day it was settled (saved with
+    -- it). Days the game calendar fallback already paid are never settled again, for
+    -- example when Time Guard is installed later and brings an older or fresh cursor.
+    if n <= 0 then return end
+    local today = self:_monotonicDay()
+    if today > 0 then                              -- 0 means the day is unreadable: no guard
+        local last = c.lastSettledDay
+        if last ~= nil then
+            if today < last then last = today - 1 end    -- a stale stamp (older save): one day
+            n = math.min(n, today - last)
+            if n <= 0 then return end
+            c.lastSettledDay = last + n                  -- only the days really settled
+        else
+            c.lastSettledDay = today
+        end
+    end
     for _ = 1, n do
         if c.settled then break end
         -- Estimate the day's delivery from the barn herd (gated placeholder rate).
@@ -2254,7 +2270,8 @@ function DairyCoreManager:_serializeContracts()
             out[tostring(id)] = { barnId = c.barnId, farmId = c.farmId, type = c.type,
                 volumeTarget = c.volumeTarget, termDays = c.termDays, daysRemaining = c.daysRemaining,
                 premiumRate = c.premiumRate, qualityRequired = c.qualityRequired, delivered = c.delivered,
-                organicSum = c.organicSum, organicDays = c.organicDays }
+                organicSum = c.organicSum, organicDays = c.organicDays,
+                lastSettledDay = c.lastSettledDay }
         end
     end
     out._nextId = self.nextContractId
@@ -2271,7 +2288,8 @@ function DairyCoreManager:_deserializeContracts(data)
                 type = s.type, volumeTarget = s.volumeTarget, termDays = s.termDays,
                 daysRemaining = s.daysRemaining, premiumRate = s.premiumRate,
                 qualityRequired = s.qualityRequired, delivered = s.delivered or 0, settled = false,
-                organicSum = s.organicSum, organicDays = s.organicDays }
+                organicSum = s.organicSum, organicDays = s.organicDays,
+                lastSettledDay = s.lastSettledDay }
             self:_registerContractAccrual(id)
         end
     end
@@ -2526,6 +2544,8 @@ function DairyCoreManager:_saveOwnFile()
             xml:setFloat(key .. "#delivered", c.delivered or 0)
             xml:setFloat(key .. "#organicSum", c.organicSum or 0)
             xml:setInt(key .. "#organicDays", math.floor(c.organicDays or 0))
+            xml:setInt(key .. "#lastSettledDay",
+                c.lastSettledDay ~= nil and math.floor(c.lastSettledDay) or OWN_FILE_NONE_NUMBER)
             j = j + 1
         end
     end
@@ -2661,6 +2681,10 @@ function DairyCoreManager:_loadOwnFile()
             settled         = false,
             organicSum      = xml:getFloat(key .. "#organicSum", 0),
             organicDays     = xml:getInt(key .. "#organicDays", 0),
+            lastSettledDay  = (function()
+                local d = xml:getInt(key .. "#lastSettledDay", OWN_FILE_NONE_NUMBER)
+                return d >= 0 and d or nil
+            end)(),
         }
 
         -- Same obligation the ledger path carries: a reloaded contract has to go back
