@@ -338,10 +338,42 @@ end
 
 do
   local m = newManager()
-  local cowBarn = { barnId = "c", farmId = 1 }
+  local cowBarn = { barnId = "c", farmId = 1, sccAvg = 300000 }
   local buffaloBarn = { barnId = "bf", farmId = 1,
     _placeable = { spec_husbandryMilk = { fillTypes = { 2 } } } }
-  T.near("a cows' barn is flagged at the score of the 400,000 ceiling",
+  local clientBuffalo = { barnId = "cb", farmId = 1 }   -- a client: no placeable, no count on the wire
+  T.near("a barn with a count is flagged at the score of the 400,000 ceiling",
     m:_herdAdvisoryCutoff(cowBarn), 600000 / 9000, 1e-9)
   T.eq("a buffalo barn keeps the Standard score boundary", m:_herdAdvisoryCutoff(buffaloBarn), 60)
+  T.eq("a client barn with no count keeps the Standard score boundary (no placeable to read)",
+    m:_herdAdvisoryCutoff(clientBuffalo), 60)
+end
+
+-- ══════════════════════════════════════════════════════════
+-- BAR 6: SKIPPED DAYS, AND A BARN WHOSE MILK CANNOT BE READ THIS PASS
+-- ══════════════════════════════════════════════════════════
+
+do
+  -- 1 d/period, window 3. A healthy barn then a 20 day jump at score 0: the window
+  -- is days, so the old healthy samples are gone, not still averaged in.
+  g_currentMission.environment.daysPerPeriod = 1
+  local m, b, tick, holder = oneBarn({ score = 100 })
+  m:updateAllBarns(1)
+  holder.score = 0
+  m:updateAllBarns(21)
+  T.eq("a 20 day jump fills the window with the current figure", #b.sccHistory, 3)
+  T.eq("so the tier follows the days that passed", b.milkQualityTier, "poor")
+end
+
+do
+  local m, b, tick, holder = oneBarn({ score = 100 })
+  tick(100)
+  local before = b.sccAvg
+  local placeable = b._placeable
+  b._placeable = nil
+  holder.score = 0
+  m:updateAllBarns(2)
+  T.near("a barn with no placeable keeps its count", b.sccAvg, before, 1e-9)
+  T.eq("and its history", #b.sccHistory, 1)
+  b._placeable = placeable
 end

@@ -967,6 +967,10 @@ end
 -- sample is taken: the count is the mean of what is held, or the figure the score
 -- gives when nothing is held yet.
 function DairyCoreManager:_updateBarnScc(barn, currentDay)
+    -- No placeable: the barn's milk cannot be read this pass, so which grade applies
+    -- is unknown. Leave the figure and the history as they are rather than flip
+    -- them (discovery attaches the placeable before the daily update).
+    if barn._placeable == nil then return end
     if not self:_barnHasScc(barn) then
         barn.sccHistory = nil
         barn.sccLastDay = nil
@@ -975,11 +979,18 @@ function DairyCoreManager:_updateBarnScc(barn, currentDay)
     end
     local hist = barn.sccHistory
     if type(hist) ~= "table" then hist = {}; barn.sccHistory = hist end
+    local window = DairyConstants.QUALITY.SCC.WINDOW_PERIODS * self:_daysPerPeriod()
     if currentDay ~= nil and barn.sccLastDay ~= currentDay then
-        hist[#hist + 1] = self:_sccForScore(barn.herdHealthScore)
+        -- A skipped stretch of days (a sleep, a time jump) counts every day it
+        -- crossed at the current figure, so the window covers days, not ticks.
+        local gap = 1
+        if type(barn.sccLastDay) == "number" and currentDay > barn.sccLastDay then
+            gap = math.min(window, currentDay - barn.sccLastDay)
+        end
+        local figure = self:_sccForScore(barn.herdHealthScore)
+        for _ = 1, gap do hist[#hist + 1] = figure end
         barn.sccLastDay = currentDay
     end
-    local window = DairyConstants.QUALITY.SCC.WINDOW_PERIODS * self:_daysPerPeriod()
     while #hist > window do table.remove(hist, 1) end
     if #hist == 0 then
         barn.sccAvg = self:_sccForScore(barn.herdHealthScore)
@@ -3093,7 +3104,9 @@ function DairyCoreManager:_herdAdvisoryCutoff(barn)
         if tier.key == DairyConstants.HERD_ADVISORY.HEALTH_CUTOFF_TIER then
             -- Issue 87: a cows' milk barn is graded on its SCC, so the Standard tier
             -- boundary is the score at which the line gives the Standard ceiling.
-            if tier.maxScc ~= nil and barn ~= nil and self:_barnHasScc(barn) then
+            -- The barn has a count when it holds one: a client has no placeable to
+            -- read the milk from, but the wire carries the count or its absence.
+            if tier.maxScc ~= nil and barn ~= nil and barn.sccAvg ~= nil then
                 return self:_scoreForScc(tier.maxScc)
             end
             return tier.minScore

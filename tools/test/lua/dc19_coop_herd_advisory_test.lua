@@ -343,9 +343,10 @@ addBarn(m5, "both",       { farmId = 1, herdHealthScore = 10,  spoilageStatus = 
 addBarn(m5, "neither",    { farmId = 1, herdHealthScore = 90,  spoilageStatus = "fresh" })
 -- Issue 87: a cows' milk barn is graded on its SCC, so the cutoff is the score at
 -- which the SCC line gives the Standard ceiling (400,000): (1,000,000 - 400,000) / 9,000.
+-- A barn holds a count (sccAvg) when it has one; a barn with none keeps the score boundary.
 local CUT = (1000000 - 400000) / 9000
-addBarn(m5, "atCutoff",   { farmId = 1, herdHealthScore = CUT,  spoilageStatus = "fresh" })
-addBarn(m5, "justAbove",  { farmId = 1, herdHealthScore = CUT + 0.01,  spoilageStatus = "fresh" })
+addBarn(m5, "atCutoff",   { farmId = 1, herdHealthScore = CUT, sccAvg = 300000, spoilageStatus = "fresh" })
+addBarn(m5, "justAbove",  { farmId = 1, herdHealthScore = CUT + 0.01, sccAvg = 300000, spoilageStatus = "fresh" })
 addBarn(m5, "noScore",    { farmId = 1, herdHealthScore = UNSET, spoilageStatus = "fresh" })
 addBarn(m5, "nanScore",   { farmId = 1, herdHealthScore = nan, spoilageStatus = "fresh" })
 addBarn(m5, "strScore",   { farmId = 1, herdHealthScore = "0", spoilageStatus = "fresh" })
