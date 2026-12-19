@@ -13,6 +13,9 @@ the repo's git history and README.
 
 ## [Unreleased]
 
+### Changed
+- A cows' milk barn's quality tier now comes from a somatic cell count worked out from the herd health score and averaged over the last 3 periods: Premium up to 200,000 cells per ml, Standard up to 400,000, Reduced up to 750,000, Poor above. Buffalo barns keep the herd score grade. The Esc barn card shows the count. The count line and the 200,000 boundary are game choices, to be tuned.
+
 ## [1.1.0.0] - 2026-10-12
 
 > **This is not a final release.** It gives everyone, testers and players, new or returning, everything we have built so far, so nobody has to wait on an old version any longer. The Realistic Farming suite is far from done: we are still building and expanding every mod, and completing it could take months, possibly a year. Expect changes and rough edges along the way, and please report anything that looks wrong.

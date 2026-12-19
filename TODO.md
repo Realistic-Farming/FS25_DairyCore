@@ -144,3 +144,9 @@
 - [x] In game (single player, no StateLedger): file byte-identical after a Precision Farming save (development: emptied).
 - [~] Owed: with StateLedger installed, multiplayer, and a real barn in the file (the test save had none).
 - [x] `onMissionLoaded` clears `disabled` first, so a Precision Farming mission does not leave the next mission in the same process stood down.
+
+## 2026-12-19: milk tier on a somatic cell count (issue 87, decision 1)
+
+- [x] SCC per cows' milk barn from the herd score, 3 period mean, tier by ceiling; buffalo keeps the score grade; row `scc`; stride 24; saved in ledger and own file; advisory cutoff follows. Bar `dc87_scc_tier_test.lua`; battery `tools/test/mutate_issue87_scc.py`.
+- [~] In game (owed): see the PR.
+- [ ] Not in this change: price band, sale and dump entry point, spoilage bands, contracts on real litres, mycotoxin shape, ledger import once, feed toggle farm check (issue 87, in that order).

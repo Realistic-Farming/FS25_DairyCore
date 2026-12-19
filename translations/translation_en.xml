@@ -24,6 +24,7 @@
         <text name="dairy_rf_pda_col_health" text="Herd Health" />
         <text name="dairy_rf_pda_col_tier" text="Sale quality" />
         <text name="dairy_rf_pda_col_spoil" text="Spoilage" />
+        <text name="dairy_rf_pda_col_scc" text="SCC" />
         <text name="dairy_rf_pda_empty" text="no barns" />
         <text name="dairy_rf_pda_more" text="Showing %d of %d" />
         <text name="dairy_rf_pda_warn_feed" text="feed disease" />

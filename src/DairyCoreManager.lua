@@ -747,13 +747,13 @@ function DairyCoreManager:updateAllBarns(currentDay)
     if self.disabled or not self.settings.enabled then return end
     self:discoverBarns()  -- refresh: barns can be built/sold between days
     for _, barn in pairs(self.barns) do
-        self:_updateBarnHealth(barn)
+        self:_updateBarnHealth(barn, currentDay)
         self:_decayMycotoxin(barn)
         self:_applyTroughExposure(barn)
     end
 end
 
-function DairyCoreManager:_updateBarnHealth(barn)
+function DairyCoreManager:_updateBarnHealth(barn, currentDay)
     local score
     if RLBridge.active then
         score = RLBridge:computeHerdScore(barn.barnId, barn.farmId)
@@ -814,7 +814,10 @@ function DairyCoreManager:_updateBarnHealth(barn)
 
     barn.herdHealthScore = math.max(DairyConstants.HERD.SCORE_MIN,
                                     math.min(DairyConstants.HERD.SCORE_MAX, score))
-    barn.milkQualityTier = self:_qualityTierForScore(barn.herdHealthScore).key
+    -- Issue 87: a cows' milk barn is graded on its somatic cell count (the 3 period
+    -- average of the figure the score gives), any other barn on the score.
+    self:_updateBarnScc(barn, currentDay)
+    barn.milkQualityTier = self:_barnBaseTier(barn).key
 end
 
 -- Standard mode: base-game globalProductionFactor + ProStaff L12 quality bump.
@@ -909,6 +912,100 @@ function DairyCoreManager:_qualityTierForScore(score)
         if score >= tier.minScore then return tier end
     end
     return DairyConstants.QUALITY.TIERS[#DairyConstants.QUALITY.TIERS]
+end
+
+-- ---------------------------------------------------------
+-- Issue 87: somatic cell count (SCC), derived from the herd health score
+-- ---------------------------------------------------------
+
+-- The SCC (cells per ml) the score gives: the straight line of QUALITY.SCC, clamped
+-- to its two ends so a score off the 0..100 scale cannot give an impossible count.
+function DairyCoreManager:_sccForScore(score)
+    local c = DairyConstants.QUALITY.SCC
+    local s = tonumber(score)
+    if s == nil or s ~= s then s = DairyConstants.HERD.SCORE_MIN end
+    s = math.max(DairyConstants.HERD.SCORE_MIN, math.min(DairyConstants.HERD.SCORE_MAX, s))
+    local span = DairyConstants.HERD.SCORE_MAX - DairyConstants.HERD.SCORE_MIN
+    return c.AT_SCORE_0 - (c.AT_SCORE_0 - c.AT_SCORE_100) * (s - DairyConstants.HERD.SCORE_MIN) / span
+end
+
+-- The score at which the line crosses a count: the inverse of _sccForScore.
+function DairyCoreManager:_scoreForScc(scc)
+    local c = DairyConstants.QUALITY.SCC
+    local span = DairyConstants.HERD.SCORE_MAX - DairyConstants.HERD.SCORE_MIN
+    return DairyConstants.HERD.SCORE_MIN
+        + (c.AT_SCORE_0 - scc) * span / (c.AT_SCORE_0 - c.AT_SCORE_100)
+end
+
+-- Days in one calendar period, as the environment states it. Unreadable or absurd
+-- values fall back to the default so the window is never zero or unbounded.
+function DairyCoreManager:_daysPerPeriod()
+    local c = DairyConstants.QUALITY.SCC
+    local d = nil
+    pcall(function()
+        local env = g_currentMission ~= nil and g_currentMission.environment or nil
+        if env ~= nil then d = tonumber(env.daysPerPeriod) end
+    end)
+    if d == nil or d ~= d or d < 1 then return c.DEFAULT_DAYS_PER_PERIOD end
+    return math.min(c.MAX_DAYS_PER_PERIOD, math.floor(d))
+end
+
+-- Only cows' milk has an SCC. A barn with no readable milk fill types counts as a
+-- cows' barn (the default barn); a barn whose tracked milk does not include MILK
+-- (buffalo, for one) keeps the score grade.
+function DairyCoreManager:_barnHasScc(barn)
+    local names = self:_barnMilkFillTypeNames(barn)
+    if #names == 0 then return true end
+    for _, n in ipairs(names) do
+        if n == DairyConstants.QUALITY.SCC.COWS_MILK_FILLTYPE then return true end
+    end
+    return false
+end
+
+-- One daily sample, then the mean of the last WINDOW_PERIODS x daysPerPeriod samples.
+-- A day already sampled is not sampled twice. With no day given (a direct call) no
+-- sample is taken: the count is the mean of what is held, or the figure the score
+-- gives when nothing is held yet.
+function DairyCoreManager:_updateBarnScc(barn, currentDay)
+    if not self:_barnHasScc(barn) then
+        barn.sccHistory = nil
+        barn.sccLastDay = nil
+        barn.sccAvg = nil
+        return
+    end
+    local hist = barn.sccHistory
+    if type(hist) ~= "table" then hist = {}; barn.sccHistory = hist end
+    if currentDay ~= nil and barn.sccLastDay ~= currentDay then
+        hist[#hist + 1] = self:_sccForScore(barn.herdHealthScore)
+        barn.sccLastDay = currentDay
+    end
+    local window = DairyConstants.QUALITY.SCC.WINDOW_PERIODS * self:_daysPerPeriod()
+    while #hist > window do table.remove(hist, 1) end
+    if #hist == 0 then
+        barn.sccAvg = self:_sccForScore(barn.herdHealthScore)
+        return
+    end
+    local sum = 0
+    for _, v in ipairs(hist) do sum = sum + v end
+    barn.sccAvg = sum / #hist
+end
+
+-- The tier of a count: the first tier whose ceiling holds it, the last tier otherwise.
+function DairyCoreManager:_qualityTierForScc(scc)
+    local tiers = DairyConstants.QUALITY.TIERS
+    for _, tier in ipairs(tiers) do
+        if tier.maxScc ~= nil and scc <= tier.maxScc then return tier end
+    end
+    return tiers[#tiers]
+end
+
+-- The herd tier before spoilage: the SCC grade when the barn has a count, else the
+-- score grade.
+function DairyCoreManager:_barnBaseTier(barn)
+    if type(barn.sccAvg) == "number" and barn.sccAvg == barn.sccAvg then
+        return self:_qualityTierForScc(barn.sccAvg)
+    end
+    return self:_qualityTierForScore(barn.herdHealthScore)
 end
 
 function DairyCoreManager:_tierIndexByKey(key)
@@ -2143,6 +2240,7 @@ function DairyCoreManager:_serializeBarns()
         out[tostring(barnId)] = {
             herdHealthScore = b.herdHealthScore, milkQualityTier = b.milkQualityTier,
             herdHealthScore_RitterSource = b.herdHealthScore_RitterSource == true,
+            sccHistory = self:_sccHistoryToString(b), sccLastDay = b.sccLastDay,
             spoilageStatus = self:_normalizeSpoilageKey(b.spoilageStatus),
             _spoilageTierDrop = b._spoilageTierDrop or 0,
             lastCollectionDay = b.lastCollectionDay,
@@ -2161,6 +2259,36 @@ function DairyCoreManager:_serializeBarns()
     return out
 end
 
+-- The sample history crosses a save as one comma joined string of whole counts.
+function DairyCoreManager:_sccHistoryToString(b)
+    local parts = {}
+    for _, v in ipairs(b.sccHistory or {}) do parts[#parts + 1] = string.format("%d", math.floor(v + 0.5)) end
+    return table.concat(parts, ",")
+end
+
+-- Restore the history and the figure the tier reads. A save from before issue 87
+-- has no history: the barn keeps its stored tier until its next daily sample.
+function DairyCoreManager:_sccRestore(b, text, lastDay)
+    local hist = {}
+    if type(text) == "string" then
+        for v in string.gmatch(text, "([^,]+)") do
+            local n = tonumber(v)
+            if n ~= nil and n == n then hist[#hist + 1] = n end
+        end
+    end
+    local window = DairyConstants.QUALITY.SCC.WINDOW_PERIODS * DairyConstants.QUALITY.SCC.MAX_DAYS_PER_PERIOD
+    while #hist > window do table.remove(hist, 1) end
+    b.sccHistory = hist
+    b.sccLastDay = tonumber(lastDay)
+    if #hist > 0 then
+        local sum = 0
+        for _, v in ipairs(hist) do sum = sum + v end
+        b.sccAvg = sum / #hist
+    else
+        b.sccAvg = nil
+    end
+end
+
 function DairyCoreManager:_deserializeBarns(data)
     if type(data) ~= "table" then return end
     for key, s in pairs(data) do
@@ -2169,6 +2297,7 @@ function DairyCoreManager:_deserializeBarns(data)
         b.herdHealthScore = s.herdHealthScore or 60
         b.milkQualityTier = s.milkQualityTier or "standard"
         b.herdHealthScore_RitterSource = s.herdHealthScore_RitterSource == true
+        self:_sccRestore(b, s.sccHistory, s.sccLastDay)
         b.spoilageStatus = self:_normalizeSpoilageKey(s.spoilageStatus)
         b._spoilageTierDrop = s._spoilageTierDrop or 0
         b.lastCollectionDay = s.lastCollectionDay
@@ -2285,6 +2414,7 @@ end
 --   21 lastCollectionSource (string, NONE_STRING when none)
 --   22 lastCollectionLitres (number, NONE_NUMBER when none)
 --   23 herdHealthScore_RitterSource (int 0/1; DC-17 sub-state flag)
+--   24 sccAvg (number, NONE_NUMBER when the barn has no somatic cell count)
 --
 -- Two rules the shape exists to enforce, both of which this record used to break.
 -- A nil is never appended: `arr[#arr+1] = nil` neither writes a slot nor advances
@@ -2326,6 +2456,7 @@ function DairyCoreManager:_onWriteBarnState()
         arr[#arr + 1] = b.lastCollectionSource ~= nil and tostring(b.lastCollectionSource) or net.NONE_STRING
         arr[#arr + 1] = lastLitres ~= nil and lastLitres or net.NONE_NUMBER
         arr[#arr + 1] = b.herdHealthScore_RitterSource == true and 1 or 0
+        arr[#arr + 1] = b.sccAvg ~= nil and b.sccAvg or net.NONE_NUMBER
     end
     return arr
 end
@@ -2384,6 +2515,7 @@ function DairyCoreManager:_onReadBarnState(arr)
                 b.lastCollectionLitres[DairyConstants.CONTRACTS.MILK_FILLTYPE] = arr[i+21]
             end
             b.herdHealthScore_RitterSource = arr[i+22] == 1
+            b.sccAvg = arr[i+23] ~= net.NONE_NUMBER and arr[i+23] or nil
         end
     end
 end
@@ -2424,6 +2556,8 @@ function DairyCoreManager:_saveOwnFile()
         xml:setFloat(key .. "#score", b.herdHealthScore or 60)
         xml:setString(key .. "#tier", b.milkQualityTier or "standard")
         xml:setInt(key .. "#rSrc", b.herdHealthScore_RitterSource == true and 1 or 0)
+        xml:setString(key .. "#scc", self:_sccHistoryToString(b))
+        xml:setInt(key .. "#sccDay", b.sccLastDay ~= nil and math.floor(b.sccLastDay) or OWN_FILE_NONE_NUMBER)
         xml:setInt(key .. "#myc", math.floor(b.mycotoxinPenalty or 0))
         xml:setInt(key .. "#mycDays", math.floor(b.mycotoxinDaysLeft or 0))
         xml:setString(key .. "#spoilage", self:_normalizeSpoilageKey(b.spoilageStatus))
@@ -2562,6 +2696,9 @@ function DairyCoreManager:_loadOwnFile()
         for fid in string.gmatch(xml:getString(key .. "#feedFields", OWN_FILE_NONE_STRING), "([^,]+)") do
             b.feedSourceFields[tonumber(fid) or fid] = true
         end
+        local sccDay = xml:getInt(key .. "#sccDay", OWN_FILE_NONE_NUMBER)
+        self:_sccRestore(b, xml:getString(key .. "#scc", OWN_FILE_NONE_STRING),
+            sccDay >= 0 and sccDay or nil)
         self.barns[id] = b
     end)
 
@@ -2642,7 +2779,7 @@ function DairyCoreManager:_rowTrust(b)
         "feedDiseaseFlag", "feedDiseaseCropName", "feedDiseaseSeverity",
         "mycotoxin", "contractId", "contractProgress", "rotaState", "rotaWorkerName",
         "lastCollectionSource", "lastCollectionHours", "nextCollectionDue",
-        "lastCollectionLitres", "storeFull", "ritterSource",
+        "lastCollectionLitres", "storeFull", "ritterSource", "scc",
     }
     local server = self:_isServer()
     local wire = b._wireReceived == true
@@ -2680,6 +2817,9 @@ function DairyCoreManager:getBarnRows()
                 -- say which model computed the current score.
                 ritterSource = b.herdHealthScore_RitterSource == true,
                 herdHealth = math.floor(b.herdHealthScore or 0), qualityTier = eff.key,
+                -- Issue 87: the 3 period average somatic cell count (cells per ml),
+                -- nil for a barn whose milk has none (not cows' milk).
+                scc = b.sccAvg ~= nil and math.floor(b.sccAvg + 0.5) or nil,
                 spoilage = self:_normalizeSpoilageKey(b.spoilageStatus),
                 spoilageClockStarted = b.lastCollectionDay ~= nil,
                 feedDiseaseFlag = b.feedDiseaseFlag == true,
@@ -2846,7 +2986,7 @@ function DairyCoreManager:_herdAdvisoryRow(barnId, barn, farmId, isServer, ps)
     local score = barn.herdHealthScore
     if type(score) == "number" and score == score
         and score ~= math.huge and score ~= -math.huge
-        and score <= self:_herdAdvisoryCutoff() then
+        and score <= self:_herdAdvisoryCutoff(barn) then
         reasons[#reasons + 1] = DairyConstants.HERD_ADVISORY.REASONS.HEALTH
     end
     if DairyConstants.HERD_ADVISORY.SPOILAGE_STAGES[
@@ -2948,9 +3088,14 @@ end
 -- The needs-attention health cutoff: the minScore of the tier named by
 -- HEALTH_CUTOFF_TIER, read from the SAME table _qualityTierForScore reads, so the
 -- advisory uses the tiering constant and never a copied magic number.
-function DairyCoreManager:_herdAdvisoryCutoff()
+function DairyCoreManager:_herdAdvisoryCutoff(barn)
     for _, tier in ipairs(DairyConstants.QUALITY.TIERS) do
         if tier.key == DairyConstants.HERD_ADVISORY.HEALTH_CUTOFF_TIER then
+            -- Issue 87: a cows' milk barn is graded on its SCC, so the Standard tier
+            -- boundary is the score at which the line gives the Standard ceiling.
+            if tier.maxScc ~= nil and barn ~= nil and self:_barnHasScc(barn) then
+                return self:_scoreForScc(tier.maxScc)
+            end
             return tier.minScore
         end
     end

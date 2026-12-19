@@ -15,12 +15,35 @@ DairyConstants = DairyConstants or {}
 
 -- Milk quality tiers, evaluated from the herd health score (0-100).
 DairyConstants.QUALITY = {
-    -- ordered high to low; first tier whose minScore <= score wins
+    -- ordered high to low; first tier whose minScore <= score wins. This is the
+    -- grade of a barn that has no somatic cell count (see SCC below).
+    -- maxScc is the grade of a cows' milk barn: the first tier whose maxScc is at or
+    -- above the barn's 3 period average somatic cell count wins; the last tier has
+    -- no ceiling. 400,000 and 750,000 are sourced (Regulation (EC) 853/2004 Annex III
+    -- Section IX Chapter I gives 400,000 per ml as the raw cows' milk criterion;
+    -- University of Minnesota Extension gives 750,000 as the US national maximum).
+    -- 200,000 is a game choice with no source (maintainer decision on issue 87).
     TIERS = {
-        { name = "Premium",  key = "premium",  minScore = 85, priceMod = 1.20, processingMod = 1.15 },
-        { name = "Standard", key = "standard", minScore = 60, priceMod = 1.00, processingMod = 1.00 },
-        { name = "Reduced",  key = "reduced",  minScore = 35, priceMod = 0.85, processingMod = 1.00 },
-        { name = "Poor",     key = "poor",     minScore = 0,  priceMod = 0.70, processingMod = 1.00 },
+        { name = "Premium",  key = "premium",  minScore = 85, maxScc = 200000, priceMod = 1.20, processingMod = 1.15 },
+        { name = "Standard", key = "standard", minScore = 60, maxScc = 400000, priceMod = 1.00, processingMod = 1.00 },
+        { name = "Reduced",  key = "reduced",  minScore = 35, maxScc = 750000, priceMod = 0.85, processingMod = 1.00 },
+        { name = "Poor",     key = "poor",     minScore = 0,  maxScc = nil,    priceMod = 0.70, processingMod = 1.00 },
+    },
+    -- Somatic cell count (cells per ml) derived from the herd health score. GAME
+    -- CHOICES WITH NO SOURCE, recorded as such by the maintainers (issue 87,
+    -- decision R-169), to tune later: the straight line from AT_SCORE_100 at a
+    -- score of 100 to AT_SCORE_0 at a score of 0, and the 200,000 Premium boundary.
+    -- The grade uses the average of the last WINDOW_PERIODS periods, a period being
+    -- the calendar's daysPerPeriod days (the EU criterion is a 3 month average).
+    -- Only cows' milk has an SCC: the EU text sets none for other species, so a barn
+    -- whose milk is not cows' milk keeps the score grade.
+    SCC = {
+        AT_SCORE_100   = 100000,
+        AT_SCORE_0     = 1000000,
+        WINDOW_PERIODS = 3,
+        DEFAULT_DAYS_PER_PERIOD = 1,
+        MAX_DAYS_PER_PERIOD     = 28,
+        COWS_MILK_FILLTYPE = "MILK",
     },
 }
 
@@ -293,12 +316,13 @@ DairyConstants.PROSTAFF = {
 -- state, the owning farm, the feed signal with its severity, and the milk-round
 -- fields). DC-17 grew it to 23: slot 23 is herdHealthScore_RitterSource, the
 -- sub-state flag that tells a surface whether a Ritter-mode barn's score included
--- the deeper genetics-weighted read. Every new slot obeys the same
--- scalar-and-sentinel rules.
+-- the deeper genetics-weighted read. Issue 87 grew it to 24: slot 24 is the barn's
+-- 3 period average somatic cell count (NONE_NUMBER when the barn has none). Every
+-- new slot obeys the same scalar-and-sentinel rules.
 DairyConstants.NETWORK = {
     CHANNEL_BARNS = "DairyCore_BarnState",
     CHANNEL_COLLECTIONS = "DairyCore_Collections",
-    BARN_STRIDE = 23,
+    BARN_STRIDE = 24,
     NONE_STRING = "",   -- absent string slot (worker id, feed field list)
     NONE_NUMBER = -1,   -- absent numeric slot (last collection day, next due)
 }
