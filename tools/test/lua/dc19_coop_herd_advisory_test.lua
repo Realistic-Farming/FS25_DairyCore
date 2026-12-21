@@ -341,8 +341,12 @@ addBarn(m5, "healthOnly", { farmId = 1, herdHealthScore = 10,  spoilageStatus = 
 addBarn(m5, "milkOnly",   { farmId = 1, herdHealthScore = 90,  spoilageStatus = "ageing" })
 addBarn(m5, "both",       { farmId = 1, herdHealthScore = 10,  spoilageStatus = "condemned" })
 addBarn(m5, "neither",    { farmId = 1, herdHealthScore = 90,  spoilageStatus = "fresh" })
-addBarn(m5, "atCutoff",   { farmId = 1, herdHealthScore = 60,  spoilageStatus = "fresh" })
-addBarn(m5, "justAbove",  { farmId = 1, herdHealthScore = 61,  spoilageStatus = "fresh" })
+-- Issue 87: a cows' milk barn is graded on its SCC, so the cutoff is the score at
+-- which the SCC line gives the Standard ceiling (400,000): (1,000,000 - 400,000) / 9,000.
+-- A barn holds a count (sccAvg) when it has one; a barn with none keeps the score boundary.
+local CUT = (1000000 - 400000) / 9000
+addBarn(m5, "atCutoff",   { farmId = 1, herdHealthScore = CUT, sccAvg = 300000, spoilageStatus = "fresh" })
+addBarn(m5, "justAbove",  { farmId = 1, herdHealthScore = CUT + 0.01, sccAvg = 300000, spoilageStatus = "fresh" })
 addBarn(m5, "noScore",    { farmId = 1, herdHealthScore = UNSET, spoilageStatus = "fresh" })
 addBarn(m5, "nanScore",   { farmId = 1, herdHealthScore = nan, spoilageStatus = "fresh" })
 addBarn(m5, "strScore",   { farmId = 1, herdHealthScore = "0", spoilageStatus = "fresh" })
@@ -354,9 +358,11 @@ for _, r in ipairs(readCleanly(m5, 1, "malformed health facts")) do
   byId[tostring(r.barnId)] = r
 end
 
-T.eq("the cutoff reuses the Standard tier boundary",
+T.eq("a barn with no SCC reuses the Standard tier score boundary",
      m5:_herdAdvisoryCutoff(), DairyConstants.QUALITY.TIERS[2].minScore)
-T.eq("the cutoff is 60",                   m5:_herdAdvisoryCutoff(), 60)
+T.eq("a barn with no SCC has the cutoff 60", m5:_herdAdvisoryCutoff(), 60)
+T.near("a cows' milk barn has the score of the Standard SCC ceiling as cutoff",
+     m5:_herdAdvisoryCutoff(m5.barns["atCutoff"]), CUT, 1e-9)
 
 T.eq("health alone gives one reason",      reasonCount(byId["healthOnly"]), 1)
 T.eq("health alone is the health code",    reasonAt(byId["healthOnly"], 1), HEALTH)

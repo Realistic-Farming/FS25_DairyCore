@@ -480,10 +480,16 @@ local function stateCardLine(r, scoreMax)
         local spoilKey = tostring(r.spoilage or "")
         spoilLabel = tr("dc_spoilage_" .. spoilKey, spoilKey ~= "" and spoilKey or "--")
     end
-    return string.format("%s %d/%d, %s %s, %s %s",
+    -- Issue 87: a cows' milk barn is graded on its somatic cell count, so the
+    -- figure the tier comes from is on the card (cells per ml, 3 period average).
+    local sccText = ""
+    if type(r.scc) == "number" then
+        sccText = string.format(" (%s %d)", tr("dairy_rf_pda_col_scc", "SCC"), math.floor(r.scc))
+    end
+    return string.format("%s %d/%d, %s %s%s, %s %s",
         tr("dairy_rf_pda_col_health", "Herd Health"),
         math.floor(tonumber(r.herdHealth) or 0), scoreMax,
-        tr("dairy_rf_pda_col_tier", "Sale quality"), tierLabel,
+        tr("dairy_rf_pda_col_tier", "Sale quality"), tierLabel, sccText,
         tr("dairy_rf_pda_col_spoil", "Spoilage"), spoilLabel)
 end
 
